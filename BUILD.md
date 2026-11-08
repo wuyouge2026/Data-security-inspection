@@ -5,6 +5,7 @@
 
 ## 前置条件
 
+0. 磁盘剩余空间 ≥1.5GB（build_package.py 会预检查）
 1. Windows 10/11 64 位，Python 3.9+
 2. 已安装运行依赖：`pip install -r requirements.txt`
 3. PyInstaller：`pip install pyinstaller`（`build_package.py` 也会自动检查/安装）

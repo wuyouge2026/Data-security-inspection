@@ -254,11 +254,33 @@ def create_portable_package():
     
     return True
 
+def check_disk_space(min_free_gb: float = 1.5):
+    """检查工作区所在盘剩余空间（P3：曾因磁盘满导致构建失败）
+
+    Args:
+        min_free_gb: 最低剩余空间要求（GB）
+
+    Returns:
+        bool: 空间是否充足
+    """
+    import shutil as _shutil
+    free_gb = _shutil.disk_usage(ROOT_DIR).free / (1024 ** 3)
+    if free_gb < min_free_gb:
+        print(f"✗ 磁盘剩余空间不足: {free_gb:.2f} GB（需至少 {min_free_gb} GB）")
+        print("  主要可清理项：build/、dist/ 旧构建目录")
+        return False
+    print(f"✓ 磁盘剩余空间: {free_gb:.2f} GB")
+    return True
+
 def main():
     """主函数"""
     print("=" * 60)
     print("数据安全风险评估系统 - 打包工具")
     print("=" * 60)
+    
+    # 检查磁盘空间（P3 新增）
+    if not check_disk_space():
+        return False
     
     # 检查 PyInstaller
     if not check_pyinstaller():
@@ -279,8 +301,11 @@ def main():
     if not build_executable():
         return False
     
-    # 创建便携版
-    create_portable_package()
+    # 创建便携版（失败不影响 exe 主产物）
+    try:
+        create_portable_package()
+    except Exception as e:
+        print(f"✗ 便携版创建失败（exe 主产物不受影响）: {e}")
     
     print("\n" + "=" * 60)
     print("✓ 所有打包任务完成！")

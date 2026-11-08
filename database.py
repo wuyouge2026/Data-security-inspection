@@ -917,7 +917,6 @@ class DatabaseManager:
 
         # 使用 bcrypt 进行密码哈希
         password_hash = PasswordUtil.hash_password(password)
-        print(f"[OK] 管理员账户 {username} 已创建，默认密码: {password}")
 
         conn = self._get_connection()
         cursor = conn.cursor()
@@ -928,10 +927,11 @@ class DatabaseManager:
                 VALUES (?, ?, ?, 1)
             ''', (username, password_hash, 'admin'))
             self._close_conn(conn)
+            print(f"[OK] 默认管理员账户 {username} 已创建（首次登录将强制修改密码）")
             return True
         except sqlite3.IntegrityError:
             self._close_conn(conn)
-            return False
+            return False  # 账户已存在（原账户与密码不受影响）
 
     def log_operation(self, user_id: int, operation_type: str,
                      operation_module: str, operation_content: str,

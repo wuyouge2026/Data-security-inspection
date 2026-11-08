@@ -47,7 +47,14 @@ a = Analysis(
         'email',
         'http',
         'pydoc',
+        # P3：排除环境中的无关大包（首次构建曾把 torch 等无关依赖打入 exe，体积 744MB）
+        'torch', 'torchvision', 'torchaudio', 'tensorboard',
+        'pandas', 'scipy', 'sklearn',
+        'IPython', 'sphinx', 'docutils', 'babel',
+        'pygments', 'pytest', 'chardet',
+        'jinja2', 'tornado', 'zmq', 'psutil',
     ],
+
     win_no_prefer_redirects=False,
     win_private_assemblies=False,
     cipher=block_cipher,
