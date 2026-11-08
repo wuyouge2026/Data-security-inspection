@@ -165,7 +165,7 @@ class ReportGenerationWidget(QWidget):
         progress_layout.addWidget(self.progress_bar)
         layout.addWidget(progress_widget)
 
-        # 按钮
+        # 按钮（P4：操作按钮统一右对齐）
         button_layout = QHBoxLayout()
         button_layout.addStretch()
 
@@ -184,7 +184,6 @@ class ReportGenerationWidget(QWidget):
         export_btn.clicked.connect(self._export_report)
         button_layout.addWidget(export_btn)
 
-        button_layout.addStretch()
         layout.addLayout(button_layout)
 
         # 说明

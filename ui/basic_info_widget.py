@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 )
 from PyQt6.QtCore import Qt, QDate, pyqtSignal
 from PyQt6.QtGui import QFont
+from . import ui_styles as styles
 
 
 class TeamMemberDialog(QDialog):
@@ -138,38 +139,30 @@ class BasicInfoWidget(QWidget):
         self._load_projects()
 
     def _create_header(self):
-        """创建顶部标题栏"""
+        """创建顶部工具条（P4 UI 优化：去除与主窗口重复的深色标题，仅保留项目切换与新建入口）"""
         header_widget = QWidget()
-        header_widget.setStyleSheet("background-color: #2c3e50; color: white;")
-        header_widget.setFixedHeight(60)
+        header_widget.setStyleSheet(
+            f"background-color: {styles.COLORS['white']}; "
+            f"border-bottom: 1px solid {styles.COLORS['border']};"
+        )
+        header_widget.setFixedHeight(56)
         
         layout = QHBoxLayout()
-        layout.setContentsMargins(20, 0, 20, 0)
+        layout.setContentsMargins(20, 8, 20, 8)
         
-        title = QLabel("基础信息配置")
-        title.setFont(QFont("Microsoft YaHei", 16, QFont.Weight.Bold))
-        title.setStyleSheet("color: white; border: none;")
-        layout.addWidget(title)
+        proj_label = QLabel("当前项目:")
+        proj_label.setStyleSheet(f"color: {styles.COLORS['text_secondary']};")
+        layout.addWidget(proj_label)
         
-        layout.addStretch()
-        
-        layout.addWidget(QLabel("当前项目:"))
         self.project_combo = QComboBox()
-        self.project_combo.setMinimumWidth(250)
+        self.project_combo.setMinimumWidth(280)
         self.project_combo.currentIndexChanged.connect(self._on_project_changed)
         layout.addWidget(self.project_combo)
         
-        new_btn = QPushButton("新建项目")
-        new_btn.setStyleSheet("""
-            QPushButton {
-                background-color: #27ae60;
-                color: white;
-                border: none;
-                padding: 8px 16px;
-                border-radius: 4px;
-            }
-            QPushButton:hover { background-color: #2ecc71; }
-        """)
+        layout.addStretch()
+        
+        new_btn = QPushButton("＋ 新建项目")
+        new_btn.setStyleSheet(styles.BUTTON_SUCCESS_STYLE)
         new_btn.clicked.connect(self._on_new_project)
         layout.addWidget(new_btn)
         
@@ -196,20 +189,23 @@ class BasicInfoWidget(QWidget):
         return content_widget
 
     def _create_nav_panel(self):
-        """创建左侧导航面板"""
+        """创建左侧页内导航面板（P4 UI 优化：浅色页签风格，与主窗口深色导航区分层次）"""
         nav_widget = QWidget()
-        nav_widget.setStyleSheet("background-color: #34495e;")
+        nav_widget.setStyleSheet(
+            f"background-color: {styles.COLORS['white']}; "
+            f"border-right: 1px solid {styles.COLORS['border']};"
+        )
         nav_widget.setFixedWidth(180)
         
         layout = QVBoxLayout()
-        layout.setSpacing(0)
-        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(4)
+        layout.setContentsMargins(10, 12, 10, 0)
         
         nav_items = [
-            ("1. 项目信息", "project"),
-            ("2. 单位信息", "organization"),
-            ("3. 评估团队", "team"),
-            ("4. 评估参数", "parameters"),
+            ("项目信息", "project"),
+            ("单位信息", "organization"),
+            ("评估团队", "team"),
+            ("评估参数", "parameters"),
         ]
         
         self.nav_buttons = {}
@@ -217,21 +213,26 @@ class BasicInfoWidget(QWidget):
             btn = QPushButton(text)
             btn.setCheckable(True)
             btn.setChecked(key == "project")
-            btn.setStyleSheet("""
-                QPushButton {
+            btn.setStyleSheet(f"""
+                QPushButton {{
                     text-align: left;
-                    padding: 15px 20px;
+                    padding: 10px 14px;
                     border: none;
-                    color: #ecf0f1;
+                    border-radius: 6px;
+                    background-color: transparent;
+                    color: {styles.COLORS['text_secondary']};
                     font-size: 13px;
-                }
-                QPushButton:hover {
-                    background-color: #4a5f7f;
-                }
-                QPushButton:checked {
-                    background-color: #3498db;
-                    border-left: 3px solid #f39c12;
-                }
+                }}
+                QPushButton:hover {{
+                    background-color: {styles.COLORS['hover_bg']};
+                    color: {styles.COLORS['primary']};
+                }}
+                QPushButton:checked {{
+                    background-color: {styles.COLORS['hover_bg']};
+                    color: {styles.COLORS['primary']};
+                    font-weight: bold;
+                    border-left: 3px solid {styles.COLORS['primary']};
+                }}
             """)
             btn.clicked.connect(lambda checked, k=key: self._on_nav_clicked(k))
             self.nav_buttons[key] = btn
@@ -246,22 +247,8 @@ class BasicInfoWidget(QWidget):
         """创建表单区域"""
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
-        scroll.setStyleSheet("""
-            QScrollArea {
-                border: none;
-                background-color: #f5f6fa;
-            }
-            QScrollBar:vertical {
-                background-color: #dcdde1;
-                width: 12px;
-                border-radius: 6px;
-            }
-            QScrollBar::handle:vertical {
-                background-color: #7f8c8d;
-                border-radius: 6px;
-                min-height: 30px;
-            }
-        """)
+        # P4：滚动条样式由应用级 QSS 统一提供（细款 8px）
+        scroll.setStyleSheet(f"QScrollArea {{ border: none; background-color: {styles.COLORS['bg']}; }}")
         
         self.form_container = QWidget()
         self.form_layout = QVBoxLayout()
