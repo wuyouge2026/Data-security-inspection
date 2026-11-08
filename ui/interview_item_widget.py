@@ -156,7 +156,8 @@ class InterviewItemWidget(QWidget):
         obj_layout.addWidget(obj_label)
         
         self.target_combo = QComboBox()
-        self.target_combo.addItems(["企业", "个人信息"])
+        # 评估对象三层面：企业 / 业务系统 / 个人信息（P5）
+        self.target_combo.addItems(["企业", "业务系统", "个人信息"])
         self.target_combo.setStyleSheet("font-size: 13px; padding: 5px; min-width: 150px;")
         obj_layout.addWidget(self.target_combo)
         obj_layout.addStretch()

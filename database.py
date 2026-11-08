@@ -382,7 +382,7 @@ class DatabaseManager:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER NOT NULL,
                 item_id INTEGER NOT NULL,
-                target_type TEXT DEFAULT '企业' CHECK (target_type IN ('企业', '个人信息')),
+                        target_type TEXT DEFAULT '企业' CHECK (target_type IN ('企业', '业务系统', '个人信息')),
                 result TEXT NOT NULL CHECK (result IN ('符合', '部分符合', '不符合', '不适用')),
                 risk_level TEXT,
                 notes TEXT,
@@ -889,6 +889,43 @@ class DatabaseManager:
                 cursor.execute("ALTER TABLE interview_results ADD COLUMN target_type TEXT DEFAULT '企业'")
             except sqlite3.OperationalError:
                 pass  # 字段已存在
+
+        # 评估对象扩展三层面（企业/业务系统/个人信息，P5）：存量表 CHECK 仅两值，
+        # SQLite 无法修改 CHECK 约束，需检测后安全重建表（数据保留）
+        if 'interview_results' in table_names:
+            cursor.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='interview_results'"
+            )
+            _ir_sql = cursor.fetchone()
+            if _ir_sql and _ir_sql['sql'] and '业务系统' not in _ir_sql['sql']:
+                conn.commit()  # 确保无未提交事务，使 PRAGMA foreign_keys=OFF 生效
+                cursor.execute("PRAGMA foreign_keys = OFF")
+                cursor.execute('''
+                    CREATE TABLE interview_results_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        project_id INTEGER NOT NULL,
+                        item_id INTEGER NOT NULL,
+                        target_type TEXT DEFAULT '企业' CHECK (target_type IN ('企业', '业务系统', '个人信息')),
+                        result TEXT NOT NULL CHECK (result IN ('符合', '部分符合', '不符合', '不适用')),
+                        risk_level TEXT,
+                        notes TEXT,
+                        created_by INTEGER,
+                        updated_by INTEGER,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+                        FOREIGN KEY (item_id) REFERENCES interview_items(id),
+                        FOREIGN KEY (created_by) REFERENCES users(id),
+                        FOREIGN KEY (updated_by) REFERENCES users(id),
+                        UNIQUE(project_id, item_id)
+                    )
+                ''')
+                cursor.execute("INSERT INTO interview_results_new SELECT * FROM interview_results")
+                cursor.execute("DROP TABLE interview_results")
+                cursor.execute("ALTER TABLE interview_results_new RENAME TO interview_results")
+                conn.commit()
+                cursor.execute("PRAGMA foreign_keys = ON")
+                print("[OK] 评估对象已扩展：企业/业务系统/个人信息（三层面）")
 
         # 用户表增加首次登录强制改密标记（P2 用户管理闭环）
         if 'users' in table_names:
