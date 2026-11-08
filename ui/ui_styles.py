@@ -33,6 +33,10 @@ COLORS = {
     'text_primary': '#2c3e50',
     'text_secondary': '#7f8c8d',
     'text_light': '#ecf0f1',
+
+    # P4 UI 优化增补：柔和边框 / 浅蓝悬停背景
+    'border': '#d5dbe3',
+    'hover_bg': '#eaf3fb',
 }
 
 # ==================== 字体定义 ====================
@@ -476,3 +480,281 @@ def get_info_style():
 def get_action_bar_style():
     """获取底部操作栏样式"""
     return ACTION_BAR_STYLE
+
+
+# ==================== 应用级全局样式（P4 UI 优化） ====================
+
+def get_app_stylesheet():
+    """应用级全局样式表。
+
+    设计原则：
+    - 只统一"未显式设置样式"的控件外观；各模块通过 setStyleSheet 设置的
+      内联样式优先级更高，不受影响（渐进式统一，不破坏现有 178 处内联）。
+    - 输入控件族统一内边距/圆角/焦点色；按钮含悬停/按下/禁用三态；
+      表格/菜单/选项卡/滚动条/工具提示统一质感。
+    """
+    C = COLORS
+    return f"""
+* {{
+    font-family: "Microsoft YaHei", "微软雅黑";
+}}
+QWidget {{
+    color: {C['text_primary']};
+}}
+QMainWindow, QDialog {{
+    background-color: {C['bg']};
+}}
+QLabel {{
+    background: transparent;
+}}
+
+/* ---------- 输入控件族 ---------- */
+QLineEdit, QTextEdit, QPlainTextEdit, QComboBox, QDateEdit, QTimeEdit,
+QDateTimeEdit, QSpinBox, QDoubleSpinBox {{
+    padding: 5px 10px;
+    border: 1px solid {C['border']};
+    border-radius: 4px;
+    background-color: {C['white']};
+    selection-background-color: {C['primary']};
+    selection-color: {C['white']};
+}}
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QComboBox:focus,
+QDateEdit:focus, QTimeEdit:focus, QDateTimeEdit:focus, QSpinBox:focus,
+QDoubleSpinBox:focus {{
+    border: 1px solid {C['primary']};
+}}
+QLineEdit:hover, QTextEdit:hover, QPlainTextEdit:hover, QComboBox:hover,
+QDateEdit:hover, QSpinBox:hover, QDoubleSpinBox:hover {{
+    border: 1px solid {C['primary']};
+}}
+QLineEdit:disabled, QTextEdit:disabled, QPlainTextEdit:disabled,
+QComboBox:disabled, QDateEdit:disabled, QSpinBox:disabled,
+QDoubleSpinBox:disabled {{
+    background-color: {C['light']};
+    color: {C['gray']};
+}}
+QComboBox::drop-down {{
+    border: none;
+    width: 24px;
+}}
+QComboBox QAbstractItemView {{
+    border: 1px solid {C['border']};
+    background-color: {C['white']};
+    selection-background-color: {C['primary']};
+    selection-color: {C['white']};
+    outline: none;
+}}
+
+/* ---------- 按钮（基础三态） ---------- */
+QPushButton {{
+    background-color: {C['light']};
+    color: {C['text_primary']};
+    border: 1px solid {C['border']};
+    border-radius: 4px;
+    padding: 6px 14px;
+    min-height: 18px;
+}}
+QPushButton:hover {{
+    background-color: {C['hover_bg']};
+    border: 1px solid {C['primary']};
+    color: {C['primary']};
+}}
+QPushButton:pressed {{
+    background-color: {C['primary']};
+    color: {C['white']};
+}}
+QPushButton:disabled {{
+    background-color: {C['light']};
+    color: {C['gray_light']};
+    border: 1px solid {C['border']};
+}}
+
+/* ---------- 表格 ---------- */
+QTableWidget, QTableView {{
+    border: 1px solid {C['border']};
+    border-radius: 4px;
+    gridline-color: {C['light']};
+    background-color: {C['white']};
+    selection-background-color: {C['primary']};
+    selection-color: {C['white']};
+}}
+QTableWidget::item, QTableView::item {{
+    padding: 4px 8px;
+    border: none;
+}}
+QTableWidget::item:selected, QTableView::item:selected {{
+    color: {C['white']};
+}}
+QHeaderView {{
+    background-color: {C['light']};
+    border: none;
+}}
+QHeaderView::section {{
+    background-color: #eef1f6;
+    color: {C['text_primary']};
+    padding: 8px 10px;
+    border: none;
+    border-right: 1px solid {C['border']};
+    border-bottom: 1px solid {C['border']};
+    font-weight: bold;
+}}
+
+/* ---------- 分组框 ---------- */
+QGroupBox {{
+    font-weight: bold;
+    border: 1px solid {C['border']};
+    border-radius: 6px;
+    margin-top: 10px;
+    padding-top: 6px;
+}}
+QGroupBox::title {{
+    subcontrol-origin: margin;
+    left: 10px;
+    padding: 0 5px;
+    color: {C['text_primary']};
+}}
+
+/* ---------- 选项卡 ---------- */
+QTabWidget::pane {{
+    border: 1px solid {C['border']};
+    border-radius: 4px;
+    background-color: {C['white']};
+}}
+QTabBar::tab {{
+    padding: 8px 18px;
+    background-color: transparent;
+    color: {C['text_secondary']};
+    border: none;
+    border-bottom: 2px solid transparent;
+    margin-right: 4px;
+}}
+QTabBar::tab:selected {{
+    color: {C['primary']};
+    border-bottom: 2px solid {C['primary']};
+    font-weight: bold;
+}}
+QTabBar::tab:hover {{
+    color: {C['primary']};
+}}
+
+/* ---------- 菜单 / 状态栏 ---------- */
+QMenuBar {{
+    background-color: {C['white']};
+    padding: 2px;
+}}
+QMenuBar::item {{
+    padding: 6px 12px;
+    border-radius: 4px;
+    color: {C['text_primary']};
+}}
+QMenuBar::item:selected {{
+    background-color: {C['hover_bg']};
+    color: {C['primary']};
+}}
+QMenu {{
+    background-color: {C['white']};
+    border: 1px solid {C['border']};
+    padding: 4px;
+}}
+QMenu::item {{
+    padding: 7px 24px;
+    border-radius: 4px;
+    color: {C['text_primary']};
+}}
+QMenu::item:selected {{
+    background-color: {C['primary']};
+    color: {C['white']};
+}}
+QMenu::separator {{
+    height: 1px;
+    background-color: {C['border']};
+    margin: 4px 8px;
+}}
+QStatusBar {{
+    background-color: {C['white']};
+    color: {C['text_secondary']};
+    border-top: 1px solid {C['border']};
+}}
+
+/* ---------- 滚动条（细款） ---------- */
+QScrollBar:vertical {{
+    background: transparent;
+    width: 8px;
+    margin: 2px;
+}}
+QScrollBar::handle:vertical {{
+    background-color: {C['gray_light']};
+    border-radius: 4px;
+    min-height: 30px;
+}}
+QScrollBar::handle:vertical:hover {{
+    background-color: {C['gray']};
+}}
+QScrollBar:horizontal {{
+    background: transparent;
+    height: 8px;
+    margin: 2px;
+}}
+QScrollBar::handle:horizontal {{
+    background-color: {C['gray_light']};
+    border-radius: 4px;
+    min-width: 30px;
+}}
+QScrollBar::add-line, QScrollBar::sub-line {{
+    height: 0;
+    width: 0;
+}}
+QScrollBar::add-page, QScrollBar::sub-page {{
+    background: transparent;
+}}
+
+/* ---------- 进度条 / 工具提示 ---------- */
+QProgressBar {{
+    border: 1px solid {C['border']};
+    border-radius: 4px;
+    background-color: {C['light']};
+    text-align: center;
+    color: {C['text_primary']};
+    min-height: 16px;
+}}
+QProgressBar::chunk {{
+    background-color: {C['primary']};
+    border-radius: 3px;
+}}
+QToolTip {{
+    background-color: {C['dark']};
+    color: {C['text_light']};
+    border: none;
+    padding: 6px 10px;
+}}
+"""
+
+
+def get_nav_stylesheet():
+    """左侧导航样式（圆角选中项 + 左侧指示条，供主窗口导航列表使用）。"""
+    C = COLORS
+    return f"""
+QListWidget {{
+    background-color: {C['dark']};
+    border: none;
+    padding-top: 8px;
+    outline: none;
+}}
+QListWidget::item {{
+    padding: 12px 16px;
+    margin: 2px 10px;
+    border-radius: 6px;
+    color: {C['text_light']};
+    font-size: 13px;
+    border-left: 3px solid transparent;
+}}
+QListWidget::item:hover {{
+    background-color: {C['dark_light']};
+}}
+QListWidget::item:selected {{
+    background-color: {C['primary']};
+    color: {C['white']};
+    border-left: 3px solid {C['warning']};
+    font-weight: bold;
+}}
+"""

@@ -29,9 +29,11 @@ def main():
     try:
         from PyQt6.QtWidgets import QApplication
         from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QFont
         from config import PROJECT_NAME, VERSION
         from database import DatabaseManager
         from ui.main_window import MainWindow
+        from ui.ui_styles import get_app_stylesheet
     except Exception as e:
         log_error(f"[STEP 1] 导入模块失败: {e}")
         sys.exit(1)
@@ -41,6 +43,10 @@ def main():
         app.setApplicationName(PROJECT_NAME)
         app.setApplicationVersion(VERSION)
         app.setOrganizationName("DataSecurity")
+
+        # P4 UI 优化：应用级统一样式与字体（各模块内联样式优先级更高，不受影响）
+        app.setFont(QFont("Microsoft YaHei", 10))
+        app.setStyleSheet(get_app_stylesheet())
     except Exception as e:
         log_error(f"[STEP 2] QApplication 创建失败: {e}")
         sys.exit(1)

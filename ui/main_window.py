@@ -110,28 +110,9 @@ class MainWindow(QMainWindow):
         line.setStyleSheet(f"background-color: {styles.COLORS['dark_light']};")
         layout.addWidget(line)
 
-        # 导航列表
+        # 导航列表（P4：统一样式——圆角选中项 + 左侧指示条）
         self.nav_list = QListWidget()
-        self.nav_list.setStyleSheet(f"""
-            QListWidget {{
-                background-color: {styles.COLORS['dark']};
-                border: none;
-                padding-top: 10px;
-            }}
-            QListWidget::item {{
-                padding: 12px 20px;
-                color: {styles.COLORS['text_light']};
-                border: none;
-                font-size: 13px;
-            }}
-            QListWidget::item:hover {{
-                background-color: {styles.COLORS['dark_light']};
-            }}
-            QListWidget::item:selected {{
-                background-color: {styles.COLORS['primary']};
-                color: {styles.COLORS['white']};
-            }}
-        """)
+        self.nav_list.setStyleSheet(styles.get_nav_stylesheet())
         self.nav_list.itemClicked.connect(self._on_nav_item_clicked)
 
         # 添加导航项
@@ -269,25 +250,8 @@ class MainWindow(QMainWindow):
                 self.content_stack.addWidget(placeholder)
 
     def _init_menu(self):
-        """初始化菜单栏"""
+        """初始化菜单栏（P4：样式由应用级 QSS 统一提供）"""
         menubar = self.menuBar()
-        menubar.setStyleSheet(f"""
-            QMenuBar {{
-                background-color: {styles.COLORS['white']};
-                color: {styles.COLORS['text_primary']};
-            }}
-            QMenuBar::item:selected {{
-                background-color: {styles.COLORS['light']};
-            }}
-            QMenu {{
-                background-color: {styles.COLORS['white']};
-                border: 1px solid {styles.COLORS['gray_light']};
-            }}
-            QMenu::item:selected {{
-                background-color: {styles.COLORS['primary']};
-                color: {styles.COLORS['white']};
-            }}
-        """)
 
         # 系统菜单
         system_menu = menubar.addMenu("系统(S)")
@@ -372,15 +336,8 @@ class MainWindow(QMainWindow):
         toolbar.addAction(action_refresh)
 
     def _init_statusbar(self):
-        """初始化状态栏"""
+        """初始化状态栏（P4：样式由应用级 QSS 统一提供）"""
         self.statusbar = QStatusBar()
-        self.statusbar.setStyleSheet(f"""
-            QStatusBar {{
-                background-color: {styles.COLORS['white']};
-                color: {styles.COLORS['text_secondary']};
-                border-top: 1px solid {styles.COLORS['gray_light']};
-            }}
-        """)
         self.setStatusBar(self.statusbar)
         self.statusbar.showMessage("就绪")
 
