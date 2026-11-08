@@ -1,0 +1,56 @@
+# 打包与发布流程（BUILD）
+
+> P3 固化：本流程以仓库中**版本化管理的 `dsra.spec`** 为唯一构建配置，
+> `build_package.py` 仅在 spec 缺失时重新生成兜底 spec（请勿手工编辑兜底生成器后直接发版）。
+
+## 前置条件
+
+1. Windows 10/11 64 位，Python 3.9+
+2. 已安装运行依赖：`pip install -r requirements.txt`
+3. PyInstaller：`pip install pyinstaller`（`build_package.py` 也会自动检查/安装）
+4. （可选）Inno Setup 6：用于生成安装包，需 `ISCC.exe` 在 PATH 或默认安装路径
+
+## 一、开发环境冒烟验证（打包前必做）
+
+```bash
+python test_risk_engine.py      # P0 风险引擎（80 断言）
+python test_p1_features.py      # P1 日志审计/权限（24 断言）
+python test_p2_features.py      # P2 改密/加密（28 断言）
+python test_p3_features.py      # P3 批量保存/治理（15 断言）
+python test_report_export.py    # 报告导出 Word/PDF（9 断言，无头）
+```
+
+全部 PASS 后再打包。
+
+## 二、一键构建
+
+```bash
+python build_package.py
+```
+
+流程：检查 PyInstaller → 清理 build/dist → 使用 `dsra.spec` 构建
+`dist/数据安全风险评估系统.exe` → 生成 `release/数据安全风险评估系统_便携版/`。
+
+关键点：
+
+- `dsra.spec` 的 `datas` 已包含 `ui/` 与 `interview_items_from_markdown.json`（题库）；
+- `hiddenimports` 显式列出全部 `ui.*` 模块与 bcrypt 等（新增 UI 模块时**必须同步更新 spec**）；
+- 历史构建产物备份保存在 `archive/dist-backup/`。
+
+## 三、生成安装包（可选）
+
+```bash
+# 使用 Inno Setup 编译安装脚本
+ISCC.exe installer.iss
+# 产物：release/ 下的 setup 安装包
+```
+
+无 Inno Setup 时，`release/数据安全风险评估系统_便携版/` 即可直接分发的便携版。
+
+## 四、发版检查清单
+
+- [ ] 五套回归测试全部 PASS
+- [ ] 手工冒烟：admin 登录 → 强制改密弹窗 → 六大模块切换 → 日志审计导出 CSV
+- [ ] 便携版在新机器（无 Python 环境）可启动、可创建项目、可导出报告
+- [ ] 安装包/便携版命名含版本号，与 `config.py VERSION` 一致
+- [ ] 提交 git tag（如 `v1.2.0`），记录构建所用 commit SHA

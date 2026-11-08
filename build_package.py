@@ -41,9 +41,7 @@ def clean_build_files():
         print(f"  已删除: {SPEC_FILE}")
 
 def generate_spec_file():
-    """生成 PyInstaller spec 文件"""
-    print("\n生成 spec 文件...")
-    
+    """生成 PyInstaller spec 文件（仅在仓库中 dsra.spec 缺失时作为兑底使用）"""
     # 收集所有需要包含的数据文件
     data_files = []
     
@@ -270,8 +268,12 @@ def main():
     # 清理旧文件
     clean_build_files()
     
-    # 生成 spec 文件
-    generate_spec_file()
+    # P3：优先使用仓库中版本化管理的 dsra.spec；仅在缺失时重新生成兑底
+    if SPEC_FILE.exists():
+        print(f"\n使用版本化 spec 文件: {SPEC_FILE}")
+    else:
+        print("\n未找到 dsra.spec，重新生成兑底 spec...")
+        generate_spec_file()
     
     # 构建可执行文件
     if not build_executable():

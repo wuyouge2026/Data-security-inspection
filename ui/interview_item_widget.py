@@ -500,6 +500,19 @@ class InterviewItemWidget(QWidget):
         except Exception as e:
             return False, f"保存失败：{e}"
 
+    def apply_saved_state(self, result_id):
+        """批量保存成功后同步本地状态（P3：不重复开库连接）"""
+        self.result_data = {
+            "id": result_id,
+            "target_type": self.target_combo.currentText(),
+            "result": self.result_combo.currentText(),
+            "risk_level": self.risk_combo.currentText(),
+            "notes": self.note_edit.toPlainText(),
+        }
+        # 保存成功后加载证据材料
+        self._load_evidence()
+        self._evidence_loaded = True
+
     def get_data(self) -> Dict:
         return {
             "item_id": self.item_data.get("id"),

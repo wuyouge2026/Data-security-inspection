@@ -1232,6 +1232,57 @@ class DatabaseManager:
             self._close_conn(conn)
             raise e
 
+    def save_interview_results_batch(self, project_id: int, results: List[Dict[str, Any]],
+                                     user_id: int = None) -> Dict[int, int]:
+        """批量保存访谈评估结果（P3：单连接事务，替代逐条开闭连接的 N+1 模式）
+
+        语义与逐条保存一致：已存在则更新，否则插入；任一条失败整批回滚。
+
+        Args:
+            project_id: 项目ID
+            results: 评估结果列表，每项含 item_id/target_type/result/risk_level/notes
+            user_id: 用户ID
+
+        Returns:
+            dict: {item_id: result_id}
+        """
+        mapping: Dict[int, int] = {}
+        with self._conn_ctx() as conn:
+            try:
+                cursor = conn.cursor()
+                for data in results:
+                    item_id = data.get("item_id")
+                    if item_id is None:
+                        continue
+                    cursor.execute(
+                        "SELECT id FROM interview_results WHERE project_id = ? AND item_id = ?",
+                        (project_id, item_id)
+                    )
+                    existing = cursor.fetchone()
+                    if existing:
+                        cursor.execute(
+                            '''UPDATE interview_results
+                               SET target_type = ?, result = ?, risk_level = ?, notes = ?,
+                                   updated_by = ?, updated_at = CURRENT_TIMESTAMP
+                               WHERE project_id = ? AND item_id = ?''',
+                            (data.get("target_type"), data.get("result"), data.get("risk_level"),
+                             data.get("notes"), user_id, project_id, item_id)
+                        )
+                        mapping[item_id] = existing['id']
+                    else:
+                        cursor.execute(
+                            '''INSERT INTO interview_results
+                               (project_id, item_id, target_type, result, risk_level, notes, created_by)
+                               VALUES (?, ?, ?, ?, ?, ?, ?)''',
+                            (project_id, item_id, data.get("target_type"), data.get("result"),
+                             data.get("risk_level"), data.get("notes"), user_id)
+                        )
+                        mapping[item_id] = cursor.lastrowid
+            except Exception:
+                conn.rollback()
+                raise
+        return mapping
+
     def get_interview_results(self, project_id: int, major_category: str = None) -> List[Dict[str, Any]]:
         """获取项目的访谈评估结果
 

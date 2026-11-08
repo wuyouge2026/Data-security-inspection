@@ -36,7 +36,6 @@ a = Analysis(
         'ui.risk_disposal_widget',
         'ui.report_generation_widget',
         'ui.system_config_dialog',
-        'ui.log_audit_dialog',
         'ui.interview_item_widget',
         'ui.data_asset_dialog',
     ],

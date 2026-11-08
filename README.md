@@ -59,15 +59,22 @@
 dsra_software/
 ├── main.py              # 主程序入口
 ├── config.py            # 项目配置
-├── database.py          # 数据库管理（25张表 + 审计/备份/风险算法委托）
+├── database.py          # 数据库管理（25张表 + 审计/备份/风险算法委托/批量保存）
 ├── models.py            # 数据模型
 ├── risk_engine.py       # 风险计算引擎（全项目唯一的风险等级评定实现，乘积法 1-25 分制）
 ├── utils.py             # 工具类（密码/加密/图表/报告/配置/样式）
 ├── requirements.txt     # 依赖包列表
 ├── run.bat              # Windows启动脚本
-├── build_package.py     # PyInstaller 打包脚本
-├── dsra.spec            # PyInstaller 配置
+├── BUILD.md             # 打包与发布流程文档（P3）
+├── build_package.py     # PyInstaller 打包脚本（优先使用版本化 dsra.spec）
+├── dsra.spec            # PyInstaller 配置（版本化构建配置）
 ├── installer.iss        # Inno Setup 安装包脚本
+├── test_risk_engine.py      # 回归：风险引擎（P0，80 断言）
+├── test_p1_features.py      # 回归：日志审计/权限（P1，24 断言）
+├── test_p2_features.py      # 回归：改密/证据加密（P2，28 断言）
+├── test_p3_features.py      # 回归：批量保存/治理（P3）
+├── test_report_export.py    # 回归：报告导出 Word/PDF（无头）
+├── archive/             # 历史调试脚本/过程文档/旧构建产物归档（P3 治理）
 ├── ui/                  # UI模块
 │   ├── main_window.py          # 主窗口（导航/菜单/角色权限/备份恢复）
 │   ├── login_dialog.py         # 登录对话框
@@ -83,12 +90,14 @@ dsra_software/
 │   ├── system_config_dialog.py # 系统配置对话框
 │   └── ui_styles.py            # 统一样式
 ├── report_templates/    # 报告模板数据（GB/T 45577 章节结构）
-└── data/                # 数据目录（自动创建）
-    ├── dsra.db          # SQLite数据库
-    └── evidence/        # 访谈证据材料
+├── data/                # 数据目录（自动创建；已加入 .gitignore，不入版本库）
+│   ├── dsra.db          # SQLite数据库
+│   └── evidence/        # 访谈证据材料（AES-256 加密落盘）
+└── .gitignore           # 版本管理（P3 起 git 管理，真实数据/构建产物不入库）
 ```
 
 注：导出/备份目录不自动创建，导出 Word/PDF/CSV 与备份文件路径由用户在保存对话框中选择。
+历史调试脚本与过程文档已移至 archive/（P3 治理），历史可通过 git 追溯。
 
 ### 开发进度
 

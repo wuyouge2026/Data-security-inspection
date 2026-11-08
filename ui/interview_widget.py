@@ -362,24 +362,36 @@ class InterviewWidget(QWidget):
             QMessageBox.warning(self, "提示", "请先在基础信息配置中选择项目")
             return
 
-        saved_count = 0
-        error_messages = []
-        for widget in self.assessment_items.values():
-            success, msg = widget._save_result()
-            if success:
-                saved_count += 1
-            else:
+        # P3：批量收集表单数据，单连接事务保存（修复原逐条开闭连接的 N+1 问题）
+        payloads = []
+        for item_id, widget in self.assessment_items.items():
+            try:
+                payloads.append(widget.get_data())
+            except Exception as e:
                 item_content = widget.item_data.get('content', '未知项')
-                error_messages.append(f"「{item_content[:20]}...」: {msg}")
+                QMessageBox.critical(self, "错误", f"读取「{item_content[:20]}...」数据失败: {e}")
+                return
 
-        if error_messages:
-            QMessageBox.critical(
-                self, "错误",
-                f"共保存 {saved_count} 条，失败 {len(error_messages)} 条：\n\n" + "\n".join(error_messages[:5])
-                + (f"\n... 还有 {len(error_messages) - 5} 条错误" if len(error_messages) > 5 else "")
+        user_id = None
+        if self.current_user:
+            user_id = self.current_user.get('id') if isinstance(self.current_user, dict) \
+                else getattr(self.current_user, 'id', None)
+
+        try:
+            mapping = self.db.save_interview_results_batch(
+                self.current_project_id, payloads, user_id=user_id
             )
-        else:
-            QMessageBox.information(self, "成功", f"已保存 {saved_count} 条访谈评估结果")
+        except Exception as e:
+            QMessageBox.critical(self, "错误", f"批量保存失败（整批未生效）: {e}")
+            return
+
+        # 同步各条目的本地状态（结果ID/证据懒加载）
+        for item_id, widget in self.assessment_items.items():
+            result_id = mapping.get(item_id)
+            if result_id is not None:
+                widget.apply_saved_state(result_id)
+
+        QMessageBox.information(self, "成功", f"已保存 {len(mapping)} 条访谈评估结果")
 
     def _create_data_asset_tab(self) -> QWidget:
         """创建数据资产调研选项卡"""
