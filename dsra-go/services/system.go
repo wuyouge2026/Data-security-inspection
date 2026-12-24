@@ -55,7 +55,8 @@ func (s *SystemService) ValidateBackup(path string) (*repositories.SQLiteValidat
 
 // AutoBackupCurrent 恢复前自动备份当前库（对齐 Python restore_database 语义）。
 func (s *SystemService) AutoBackupCurrent() (string, error) {
-	ts := time.Now().Format("20060102_150405")
+	// 修复 P3：时间戳精确到毫秒，同一秒内两次恢复不再互相覆盖自动备份
+	ts := time.Now().Format("20060102_150405.000")
 	backup := fmt.Sprintf("%s.backup.%s", s.dbPath, ts)
 	if err := s.repo.CheckpointWAL(); err != nil {
 		return "", err

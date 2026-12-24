@@ -12,4 +12,7 @@ NOTES:
 3. First launch auto-creates default admin "admin" with a RANDOM initial password,
    written to data/initial_admin_password.txt. You must change it at first login;
    the file is removed automatically after a successful password change.
-4. See "使用手册.md" (user manual, UTF-8) for full instructions.
+4. Delivery bundles (.zip with password) use legacy PKWARE ZipCrypto for
+   compatibility. For sensitive evidence prefer the EVI encrypted package
+   (整改证据归档, AES-based) over network transfer.
+5. See "使用手册.md" (user manual, UTF-8) for full instructions.

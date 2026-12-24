@@ -17,8 +17,19 @@ func SaveAssessmentReportXLSX(r *AssessmentReport, path string) error {
 	defer func() { _ = f.Close() }()
 
 	sheetIdx := 0
+	usedSheets := map[string]bool{}
 	newSheet := func(name string) string {
 		sheetIdx++
+		// 修复 P3：31 字符上限截断可能产生重名 → NewSheet 失败被静默吞掉，
+		// 该分组明细丢失。截断到 28 rune 并追加序号去重。
+		if runes := []rune(name); len(runes) > 28 {
+			name = string(runes[:28])
+		}
+		base := name
+		for n := 2; usedSheets[name]; n++ {
+			name = fmt.Sprintf("%s-%d", base, n)
+		}
+		usedSheets[name] = true
 		if sheetIdx == 1 {
 			// 默认 Sheet1 重命名
 			if err := f.SetSheetName("Sheet1", name); err != nil {

@@ -1,5 +1,9 @@
 # 打包与发布流程（BUILD）
 
+> ⚠️ **本文档描述 Python 遗留版（已归档至 `_python_legacy_20261205/`）**。
+> 当前主交付为 Go 版（dsra-go/）：打包入口 `dsra-go/scripts/build_release.ps1`，
+> 用户手册 `dsra-go/docs/使用手册_Go版.md`。下文仅适用于历史版本维护。
+
 > P3 固化：本流程以仓库中**版本化管理的 `dsra.spec`** 为唯一构建配置，
 > `build_package.py` 仅在 spec 缺失时重新生成兜底 spec（请勿手工编辑兜底生成器后直接发版）。
 
@@ -21,7 +25,20 @@ python test_p3_features.py      # P3 批量保存/治理（15 断言）
 python test_report_export.py    # 报告导出 Word/PDF（9 断言，无头）
 ```
 
-全部 PASS 后再打包。
+全部 PASS 后再打包。也可一条命令全量回归（16 套：上述 5 套 + 其余回归
+套件 + 4 个独立验收套件 + GUI 无头冒烟）：
+
+```bash
+pytest test_suites_pytest.py -v
+```
+
+集成功能测试器（8 类 55 项检查，覆盖环境/数据库/认证加密/风险引擎/业务链路/报告导出/GUI 冒烟/工具层，生成 Markdown/JSON 报告至 logs/）：
+
+```bash
+python dsra_tester.py           # 全量
+python dsra_tester.py --quick   # 快速模式（跳过 Qt 类别）
+python dsra_tester.py --list    # 查看类别
+```
 
 ## 二、一键构建
 
@@ -50,7 +67,7 @@ ISCC.exe installer.iss
 
 ## 四、发版检查清单
 
-- [ ] 五套回归测试全部 PASS
+- [ ] 全量回归 `pytest test_suites_pytest.py -v` 全部 PASS（16 套，含 GUI 冒烟）
 - [ ] 手工冒烟：admin 登录 → 强制改密弹窗 → 六大模块切换 → 日志审计导出 CSV
 - [ ] 便携版在新机器（无 Python 环境）可启动、可创建项目、可导出报告
 - [ ] 安装包/便携版命名含版本号，与 `config.py VERSION` 一致

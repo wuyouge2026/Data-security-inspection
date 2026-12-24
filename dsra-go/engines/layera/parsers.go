@@ -400,7 +400,11 @@ func fmtDateKey(y, m, d int) string {
 }
 
 var (
-	sqlCreateRe = regexp.MustCompile(`(?is)CREATE\s+USER\s+(?:IF\s+NOT\s+EXISTS\s+)?` + "`?" + `([^'` + "`" + `\s]+)` + "`?" + `@` + "`?" + `([^'` + "`" + `\s]+)` + "`?" + `(?:\s+IDENTIFIED\s+BY\s+(?:PASSWORD\s+)?'([^']*)')?`)
+	// 修复 P3：MySQL 8 默认语法 `IDENTIFIED WITH caching_sha2_password AS '$A$005$…'`
+	// 原正则仅识别 IDENTIFIED BY，WITH/AS 形式的认证串不捕获 → 被判空口令误报。
+	// 扩展为 BY/AS 双形式（WITH <插件名> 可选），AS 后哈希串非空即不判空口令。
+	sqlCreateRe = regexp.MustCompile(`(?is)CREATE\s+USER\s+(?:IF\s+NOT\s+EXISTS\s+)?` + "`?" + `([^'` + "`" + `\s]+)` + "`?" + `@` + "`?" + `([^'` + "`" + `\s]+)` + "`?" +
+		`(?:\s+IDENTIFIED\s+(?:WITH\s+` + "`?" + `[\w$]+` + "`?" + `\s+)?(?:BY|AS)\s+(?:PASSWORD\s+)?'([^']*)')?`)
 	sqlGrantRe  = regexp.MustCompile(`(?is)GRANT\s+(.+?)\s+ON\s+(.+?)\s+TO\s+` + "`?" + `([^'` + "`" + `\s;]+)` + "`?" + `@` + "`?" + `([^'` + "`" + `\s;]+)` + "`?")
 )
 

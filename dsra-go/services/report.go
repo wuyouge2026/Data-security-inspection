@@ -317,10 +317,14 @@ func containsStr(list []string, s string) bool {
 	return false
 }
 
-// nextVersion 报告版次：按 docx 版次数推导（docx/PDF 同版双文件，
-// 修复 P4 记录的版本语义分裂问题）。每 5 次进一位：V1.0…V1.4、V2.0…
-func (s *ReportService) nextVersion(projectID int64) string {
-	n, err := s.history.CountReportHistoryByExt(projectID, ".docx")
+// nextVersion 报告版次：docx/PDF 同版（按 docx 计数）；xlsx 独立计数。
+// 修复 P3：此前 xlsx 不入计数，反复生成 Excel 始终 V1.0 同名覆盖。每 5 次进一位。
+func (s *ReportService) nextVersion(projectID int64, ext string) string {
+	countExt := ".docx"
+	if ext == "xlsx" {
+		countExt = ".xlsx"
+	}
+	n, err := s.history.CountReportHistoryByExt(projectID, countExt)
 	if err != nil {
 		n = 0
 	}
@@ -352,7 +356,7 @@ func (s *ReportService) generate(userID, projectID int64, outDir, ext, ip string
 		}
 	}
 	view := data.toReportgen()
-	version := s.nextVersion(projectID)
+	version := s.nextVersion(projectID, ext)
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		return "", err
 	}

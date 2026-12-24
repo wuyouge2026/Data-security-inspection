@@ -133,87 +133,89 @@ type TrendPoint = struct {
 
 // TrendByMonth 月度聚合（risks/tech_check_results/evidence_findings/operation_logs 按
 // created_at 月份 GROUP BY；months 为窗口大小）。
+// monthCounts 单表按月聚合（查询/扫描错误向上返回；修复 P2 吞错致趋势曲线
+// 无声变空、排障无线索）。
+func (r *SchedulerRepo) monthCounts(q string, args ...any) (map[string]int, error) {
+	rows, err := r.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	m := map[string]int{}
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, err
+		}
+		m[k] = n
+	}
+	return m, rows.Err()
+}
+
+// TrendByMonth 月度聚合点（risks/tech_check_results/evidence_findings/operation_logs
+// 按 created_at 月份 GROUP BY；months 为窗口大小）。
 func (r *SchedulerRepo) TrendByMonth(projectID int64, months int) ([]TrendPoint, error) {
-	out := []TrendPoint{}
-	// risks
-	q := `SELECT strftime('%Y-%m', created_at) m, COUNT(*) FROM risks
+	risksByMonth, err := r.monthCounts(`SELECT strftime('%Y-%m', created_at) m, COUNT(*) FROM risks
 		WHERE (? = 0 OR project_id = ?) AND created_at >= datetime('now', '-' || ? || ' months')
-		GROUP BY m ORDER BY m`
-	risksByMonth := map[string]int{}
-	if rows, err := r.db.Query(q, projectID, projectID, months); err == nil {
-		for rows.Next() {
-			var m string
-			var n int
-			if rows.Scan(&m, &n) == nil {
-				risksByMonth[m] = n
-			}
-		}
-		rows.Close()
+		GROUP BY m`, projectID, projectID, months)
+	if err != nil {
+		return nil, fmt.Errorf("风险趋势: %w", err)
 	}
-	tcByMonth := map[string]int{}
-	if rows, err := r.db.Query(`SELECT strftime('%Y-%m', created_at) m, COUNT(*) FROM tech_check_results
+	tcByMonth, err := r.monthCounts(`SELECT strftime('%Y-%m', created_at) m, COUNT(*) FROM tech_check_results
 		WHERE (? = 0 OR project_id = ?) AND created_at >= datetime('now', '-' || ? || ' months')
-		GROUP BY m ORDER BY m`, projectID, projectID, months); err == nil {
-		for rows.Next() {
-			var m string
-			var n int
-			if rows.Scan(&m, &n) == nil {
-				tcByMonth[m] = n
-			}
-		}
-		rows.Close()
+		GROUP BY m`, projectID, projectID, months)
+	if err != nil {
+		return nil, fmt.Errorf("核查趋势: %w", err)
 	}
-	fByMonth := map[string]int{}
-	if rows, err := r.db.Query(`SELECT strftime('%Y-%m', created_at) m, COUNT(*) FROM evidence_findings
+	fByMonth, err := r.monthCounts(`SELECT strftime('%Y-%m', created_at) m, COUNT(*) FROM evidence_findings
 		WHERE (? = 0 OR project_id = ?) AND created_at >= datetime('now', '-' || ? || ' months')
-		GROUP BY m ORDER BY m`, projectID, projectID, months); err == nil {
-		for rows.Next() {
-			var m string
-			var n int
-			if rows.Scan(&m, &n) == nil {
-				fByMonth[m] = n
-			}
-		}
-		rows.Close()
+		GROUP BY m`, projectID, projectID, months)
+	if err != nil {
+		return nil, fmt.Errorf("发现趋势: %w", err)
 	}
-	opByMonth := map[string]int{}
-	if rows, err := r.db.Query(`SELECT strftime('%Y-%m', created_at) m, COUNT(*) FROM operation_logs
+	opByMonth, err := r.monthCounts(`SELECT strftime('%Y-%m', created_at) m, COUNT(*) FROM operation_logs
 		WHERE created_at >= datetime('now', '-' || ? || ' months')
-		GROUP BY m ORDER BY m`, months); err == nil {
-		for rows.Next() {
-			var m string
-			var n int
-			if rows.Scan(&m, &n) == nil {
-				opByMonth[m] = n
-			}
-		}
-		rows.Close()
+		GROUP BY m`, months)
+	if err != nil {
+		return nil, fmt.Errorf("操作趋势: %w", err)
 	}
 	// 合并月键
 	seen := map[string]bool{}
 	var monthsKeys []string
 	for k := range risksByMonth {
-		monthsKeys = append(monthsKeys, k)
+		if !seen[k] {
+			seen[k] = true
+			monthsKeys = append(monthsKeys, k)
+		}
 	}
 	for k := range tcByMonth {
 		if !seen[k] {
+			seen[k] = true
 			monthsKeys = append(monthsKeys, k)
 		}
 	}
 	for k := range fByMonth {
-		monthsKeys = append(monthsKeys, k)
+		if !seen[k] {
+			seen[k] = true
+			monthsKeys = append(monthsKeys, k)
+		}
 	}
 	for k := range opByMonth {
-		monthsKeys = append(monthsKeys, k)
+		if !seen[k] {
+			seen[k] = true
+			monthsKeys = append(monthsKeys, k)
+		}
 	}
 	sortStrings(monthsKeys)
+	result := []TrendPoint{}
 	for _, m := range monthsKeys {
-		out = append(out, TrendPoint{
+		result = append(result, TrendPoint{
 			Month: m, Risks: risksByMonth[m], TechChecks: tcByMonth[m],
 			Findings: fByMonth[m], Operations: opByMonth[m],
 		})
 	}
-	return out, nil
+	return result, nil
 }
 
 func sortStrings(s []string) {

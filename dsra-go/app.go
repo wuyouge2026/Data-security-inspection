@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"dsra-go/core"
 	"dsra-go/aiassist"
@@ -43,6 +44,7 @@ type App struct {
 	orch       *execution.Orchestrator
 	engines    *engines.Registry
 	rulesDirFn func() string
+	sessionMu  sync.Mutex // 保护 currentUser（修复 P3：Wails 并发调用下数据竞争）
 	currentUser *models.User
 }
 
@@ -51,6 +53,8 @@ func (a *App) Version() string                  { return Version }
 
 // currentUserID 获取当前操作者 ID（Login 后有效；未登录返回 0）。
 func (a *App) currentUserID() int64 {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
 	if a.currentUser != nil {
 		return a.currentUser.ID
 	}
@@ -1109,17 +1113,21 @@ func (a *App) Login(username, password, ip string) (*LoginResult, error) {
 	if err != nil {
 		return nil, err
 	}
+	a.sessionMu.Lock()
 	a.currentUser = u
+	a.sessionMu.Unlock()
 	return &LoginResult{User: u, MustChangePassword: u.MustChangePassword}, nil
 }
 
 // Logout 登出（修复 P2：此前登出/闲置超时仅清前端状态，后端会话永不失效）。
 func (a *App) Logout(ip string) error {
-	if a.currentUser != nil {
-		uid := a.currentUser.ID
-		a.currentUser = nil
+	a.sessionMu.Lock()
+	u := a.currentUser
+	a.currentUser = nil
+	a.sessionMu.Unlock()
+	if u != nil {
 		if a.svc != nil {
-			a.svc.Audits.Log(uid, "登出", "认证", "用户登出系统", "成功", ip)
+			a.svc.Audits.Log(u.ID, "登出", "认证", "用户登出系统", "成功", ip)
 		}
 	}
 	return nil
@@ -1530,7 +1538,9 @@ func (a *App) OpenFile(path string) error {
 		return fmt.Errorf("文件不存在: %s", path)
 	}
 	abs, _ := filepath.Abs(path)
-	return exec.Command("cmd", "/c", "start", "", abs).Start()
+	// 修复 P3：改用 rundll32 FileProtocolHandler——cmd /c start 的参数经 shell
+	// 二次解析，路径含 & 等元字符时可被拆分注入；FileProtocolHandler 直传无解析。
+	return exec.Command("rundll32", "url.dll,FileProtocolHandler", abs).Start()
 }
 
 // OpenFolder 在文件管理器中打开目录。

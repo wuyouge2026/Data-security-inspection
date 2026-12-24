@@ -225,11 +225,17 @@ func loadSensitivePatterns(rulesDir string) ([]*patternSpec, error) {
 			}
 			if jerr := json.Unmarshal(data, &file); jerr == nil {
 				for _, fp := range file.Patterns {
-					if fp.ID == "" || fp.Regex == "" {
+					// 修复 P2：enable-only 停用条目（只写 id+enable，不带 pattern）
+					// 曾被整条跳过，预期关闭的内置模式继续扫描；改为有 id 即合并，
+					// pattern 为空沿用原值（对齐 Python {**base, **p} merge 语义）。
+					if fp.ID == "" {
 						continue
 					}
 					base := byID[fp.ID]
 					if base == nil {
+						if fp.Regex == "" {
+							continue // 新 id 且无 pattern：无法实例化
+						}
 						np := &patternSpec{ID: fp.ID, Regex: fp.Regex}
 						order = append(order, np)
 						base = np
@@ -242,7 +248,10 @@ func loadSensitivePatterns(rulesDir string) ([]*patternSpec, error) {
 					if fp.ItemCode != "" {
 						base.ItemCode = fp.ItemCode
 					}
-					base.Regex = fp.Regex
+					if fp.Regex != "" {
+						base.Regex = fp.Regex
+						base.match = nil // pattern 变更后内置匹配器失效，走正则兑底
+					}
 					if fp.Validator != nil {
 						base.Validator = *fp.Validator
 					}
