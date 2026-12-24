@@ -152,15 +152,24 @@ func (a *App) startup(ctx context.Context) {
 		return
 	}
 	a.svc = services.New(db)
+	if err := a.initServices(); err != nil {
+		fmt.Fprintln(os.Stderr, "初始化失败:", err)
+	}
+}
+
+// initServices 组装服务依赖（startup 与数据库恢复后重挂载共用）。
+// 调用方须已设置 a.svc = services.New(db)。Bootstrap 失败不阻断装配
+// （对齐 startup 原语义：错误返回给调用方处置）。
+// 修复 P2：恢复成功后原先未重挂 orchestrator/emitter/engines，
+	// 层次B扫描无法提交任务、前端收不到事件。
+func (a *App) initServices() error {
 	a.rulesDirFn = func() string {
 		if v := os.Getenv("DSRA_RULES_DIR"); v != "" {
 			return v
 		}
 		return "rules"
 	}
-	if err := a.svc.Bootstrap("data"); err != nil {
-		fmt.Fprintln(os.Stderr, "初始化失败:", err)
-	}
+	bootErr := a.svc.Bootstrap("data")
 	a.orch = execution.NewOrchestrator(2)
 	a.svc.LayerB.SetOrchestrator(a.orch)
 	a.svc.LayerB.SetRulesDirFn(a.rulesDirFn)
@@ -175,6 +184,7 @@ func (a *App) startup(ctx context.Context) {
 	_ = a.engines.Register(&layera.SensitiveSampleEngine{RulesDir: a.rulesDirFn()})
 	_ = a.engines.Register(&layera.CertInspectEngine{})
 	_ = a.engines.Register(&layerb.DiscoveryEngine{})
+	return bootErr
 }
 
 // ---------------------------------------------------------------------------
@@ -1074,6 +1084,9 @@ func (a *App) ExportDeliveryBundle(projectID int64, sources []services.BundleSou
 
 func (a *App) destroy() {
 	if a.svc != nil {
+		// 修复 P2：退出前回收 NLP/LLM sidecar 子进程（含已加载模型），
+		// 防止孤儿进程驻留累积。
+		a.svc.Risks.ResetAI()
 		_ = a.svc.DB.Close()
 	}
 }
@@ -1561,20 +1574,32 @@ func (a *App) RestoreDatabase(backupPath, ip string) (*services.LegacyImportSumm
 		return nil, err
 	}
 	if err := a.svc.System.ReplaceCurrentDB(backupPath); err != nil {
-		_ = a.svc.System.ReplaceCurrentDB(cur)
+		// 修复 P2 状态机：回滚原库并完整重挂服务；不再吞错。
+		rbErr := a.svc.System.ReplaceCurrentDB(cur)
+		svcOK := false
 		if db2, e2 := core.MustOpen(a.appDBPath()); e2 == nil {
 			a.svc = services.New(db2)
-			_ = a.svc.Bootstrap("data")
+			svcOK = a.initServices() == nil
+		} else {
+			a.svc = nil // 诚实置空：后续绑定报“服务未初始化”，避免使用已关闭连接
 		}
-		return nil, fmt.Errorf("替换数据库文件失败: %w", err)
+		if rbErr != nil {
+			return nil, fmt.Errorf("替换数据库文件失败: %w；且回滚原库也失败（%v），请手动恢复备份 %s 后重启应用", err, rbErr, cur)
+		}
+		if !svcOK {
+			return nil, fmt.Errorf("替换数据库文件失败: %w；已回滚原库但服务重建失败，请重启应用", err)
+		}
+		return nil, fmt.Errorf("替换数据库文件失败: %w；已回滚至恢复前状态", err)
 	}
 	db2, err := core.MustOpen(a.appDBPath())
 	if err != nil {
-		return nil, err
+		// 主库已被替换但打开失败：诚实置空（原实现留下已关闭连接的旧 svc，全部绑定报 database is closed 且无法自愈）
+		a.svc = nil
+		return nil, fmt.Errorf("恢复后数据库打开失败（可从恢复前备份 %s 手动恢复）: %w", cur, err)
 	}
 	a.svc = services.New(db2)
-	if err := a.svc.Bootstrap("data"); err != nil {
-		return nil, err
+	if err := a.initServices(); err != nil {
+		return nil, fmt.Errorf("恢复后服务初始化失败: %w", err)
 	}
 	out := &services.LegacyImportSummary{
 		CurrentBackup: cur, Projects: res.Projects, Users: res.Users,

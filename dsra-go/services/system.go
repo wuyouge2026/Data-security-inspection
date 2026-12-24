@@ -71,13 +71,20 @@ func (s *SystemService) AutoBackupCurrent() (string, error) {
 }
 
 // ReplaceCurrentDB 用备份文件替换当前数据库文件（调用方须已关闭数据库连接）。
+// 修复 P2：改用“写临时文件 → os.Rename 原子替换”，原先截断覆写在恢复中断
+// （断电/进程被杀/磁盘满）时会使主库处于半写状态、应用不可启动。
 // 清理 WAL/SHM 残留，避免旧日志干扰新库。
 func (s *SystemService) ReplaceCurrentDB(backupPath string) error {
 	raw, err := os.ReadFile(backupPath)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(s.dbPath, raw, 0o600); err != nil {
+	tmp := s.dbPath + ".restore-tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, s.dbPath); err != nil {
+		_ = os.Remove(tmp)
 		return err
 	}
 	_ = os.Remove(s.dbPath + "-wal")

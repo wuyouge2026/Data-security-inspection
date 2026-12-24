@@ -210,3 +210,28 @@ func TestSystemService(t *testing.T) {
 	}
 	_ = time.Now
 }
+
+// TestReplaceCurrentDBAtomic 回归：数据库替换必须原子完成且不留临时文件。
+// 修复前截断覆写在恢复中断时会使主库半写、应用不可启动。
+func TestReplaceCurrentDBAtomic(t *testing.T) {
+	dir := t.TempDir()
+	sys := &SystemService{} // 裸服务：dbPath 为空，SetDBPath 生效
+	sys.SetDBPath(filepath.Join(dir, "db.sqlite"))
+	if err := os.WriteFile(filepath.Join(dir, "db.sqlite"), []byte("OLD"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	backup := filepath.Join(dir, "backup.db")
+	if err := os.WriteFile(backup, []byte("NEW-CONTENT"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := sys.ReplaceCurrentDB(backup); err != nil {
+		t.Fatal(err)
+	}
+	raw, rerr := os.ReadFile(filepath.Join(dir, "db.sqlite"))
+	if rerr != nil || string(raw) != "NEW-CONTENT" {
+		t.Errorf("db content = %q err=%v, want NEW-CONTENT", raw, rerr)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "db.sqlite.restore-tmp")); !os.IsNotExist(err) {
+		t.Error("restore-tmp should not remain after atomic replace")
+	}
+}
