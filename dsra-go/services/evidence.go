@@ -55,6 +55,9 @@ func (s *EvidenceService) dataKey() []byte {
 // AddEvidence 将源文件加密后登记为访谈结果佐证材料（写审计）。
 func (s *EvidenceService) AddEvidence(userID int64, projectID, resultID int64,
 	srcPath, ip string) (*models.EvidenceMaterial, error) {
+	if err := errIfFileTooLarge(srcPath, MaxEvidenceBytes, "证据材料"); err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(srcPath)
 	if err != nil {
 		return nil, fmt.Errorf("读取源文件失败: %w", err)

@@ -258,9 +258,16 @@ func compareVersion(a, b string) int {
 func splitVersionNums(s string) []int {
 	out := []int{}
 	cur := 0
+	// 修复 P3：超长数字段累加回绕为负导致比较错乱，封顶钳制保证确定性。
+	const capNum = int(^uint32(0) >> 1) // 2^31-1
 	for _, r := range s {
 		if r >= '0' && r <= '9' {
-			cur = cur*10 + int(r-'0')
+			if cur < capNum {
+				cur = cur*10 + int(r-'0')
+				if cur > capNum {
+					cur = capNum
+				}
+			}
 		} else {
 			out = append(out, cur)
 			cur = 0

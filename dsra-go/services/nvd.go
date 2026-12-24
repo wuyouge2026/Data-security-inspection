@@ -58,6 +58,9 @@ func (s *NVDService) SetRiskRepo(r *repositories.RiskRepo) { s.riskRepo = r }
 
 // ImportFile 导入 NVD 离线 JSON（写审计）。
 func (s *NVDService) ImportFile(userID int64, path, ip string) (int, error) {
+	if err := errIfFileTooLarge(path, MaxVulnImportBytes, "NVD JSON"); err != nil {
+		return 0, err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return 0, fmt.Errorf("读取 NVD 文件失败: %w", err)
@@ -134,6 +137,9 @@ type kevDataset struct {
 
 // ImportKEVFile 导入 CISA KEV 离线 JSON：已在库 CVE 打标，库外插入占位行。
 func (s *NVDService) ImportKEVFile(userID int64, path, ip string) (int, error) {
+	if err := errIfFileTooLarge(path, MaxVulnImportBytes, "KEV JSON"); err != nil {
+		return 0, err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return 0, fmt.Errorf("读取 KEV 文件失败: %w", err)
@@ -226,6 +232,9 @@ func parseCNVDFile(path string) ([]cnvdVuln, error) {
 			rows = append(rows, cnvdVuln{ID: id, Description: get(1), Published: get(2), Cpes: cpes})
 		}
 		return rows, nil
+	}
+	if err := errIfFileTooLarge(path, MaxVulnImportBytes, "CNVD CSV"); err != nil {
+		return nil, err
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {

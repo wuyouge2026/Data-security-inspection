@@ -138,6 +138,9 @@ func loadThreatEvents(path string) ([]map[string]any, error) {
 
 // loadLooseRecords 通用松散记录加载（JSON 数组 / JSONL / CSV → map 列表）。
 func loadLooseRecords(path string) ([]map[string]any, error) {
+	if err := errIfFileTooLarge(path, MaxDepthInputBytes, "输入文件"); err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -267,6 +270,9 @@ func (s *DepthService) runOutbound(path string) (*depthRunResult, error) {
 
 // runAPIInventory 接口画像执行。
 func (s *DepthService) runAPIInventory(path string) (*depthRunResult, error) {
+	if err := errIfFileTooLarge(path, MaxDepthInputBytes, "接口画像输入"); err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
