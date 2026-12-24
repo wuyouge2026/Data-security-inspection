@@ -21,6 +21,25 @@ type AuditRepo struct{ db *sql.DB }
 // NewAuditRepo 构造。
 func NewAuditRepo(db *sql.DB) *AuditRepo { return &AuditRepo{db: db} }
 
+// EnsureSystemAuditUser 返回系统审计账户 id（幂等创建）。用于 user_id<=0 的
+// 系统事件落库：账户 is_active=0 且口令哈希不可校验，仅供外键引用，无法登录。
+func (r *AuditRepo) EnsureSystemAuditUser() (int64, error) {
+	var id int64
+	err := r.db.QueryRow("SELECT id FROM users WHERE username = '__system__'").Scan(&id)
+	if err == nil {
+		return id, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	res, err := r.db.Exec(`INSERT INTO users (username, password_hash, role, is_active)
+		VALUES ('__system__', 'x', 'admin', 0)`)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
 // LogOperation 记录操作日志（O15 对齐 Python log_operation：哈希链防篡改）。
 //
 // 每条日志 prev_hash = 上一条 self_hash；
@@ -41,13 +60,13 @@ func (r *AuditRepo) LogOperation(userID int64, opType, module, content, result, 
 	}
 	createdAt := time.Now().Format("2006-01-02 15:04:05")
 	payload := pythonStyleJSON(map[string]any{
-		"user_id":          userID,
-		"operation_type":   opType,
-		"operation_module": module,
+		"user_id":           userID,
+		"operation_type":    opType,
+		"operation_module":  module,
 		"operation_content": content,
-		"operation_result": result,
-		"ip_address":       ip,
-		"created_at":       createdAt,
+		"operation_result":  result,
+		"ip_address":        ip,
+		"created_at":        createdAt,
 	})
 	sum := sha256.Sum256([]byte(prevHash + payload))
 	selfHash := fmt.Sprintf("%x", sum)
@@ -143,13 +162,13 @@ func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
 			res.Errors = append(res.Errors, fmt.Sprintf("条目 %d prev_hash 断裂", id))
 		}
 		payload := pythonStyleJSON(map[string]any{
-			"user_id":          userID,
-			"operation_type":   opType,
-			"operation_module": module,
+			"user_id":           userID,
+			"operation_type":    opType,
+			"operation_module":  module,
 			"operation_content": content,
-			"operation_result": result,
-			"ip_address":       ip,
-			"created_at":       createdAt,
+			"operation_result":  result,
+			"ip_address":        ip,
+			"created_at":        createdAt,
 		})
 		sum := sha256.Sum256([]byte(prevHash + payload))
 		expect := fmt.Sprintf("%x", sum)
@@ -170,15 +189,16 @@ func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
 
 // QueryLogQuery 日志查询条件。
 type QueryLogQuery struct {
-	UserID    int64  // 0 = 全部
-	OpType    string // 空 = 全部
-	Keyword   string // 内容模糊匹配
-	Page      int
-	PageSize  int
+	UserID   int64  // 0 = 全部
+	OpType   string // 空 = 全部
+	Keyword  string // 内容模糊匹配
+	Page     int
+	PageSize int
 }
 
 // QueryLogs 条件分页查询（返回条目 + 总数）。
-func (r *AuditRepo) QueryLogs(q QueryLogQuery) ([]*models.OperationLog, int, error) {
+// auditWhere 组装 QueryLogQuery 过滤条件（QueryLogs/QueryLogsAll 共用）。
+func auditWhere(q QueryLogQuery) (string, []any) {
 	where := []string{"1=1"}
 	var args []any
 	if q.UserID > 0 {
@@ -193,7 +213,37 @@ func (r *AuditRepo) QueryLogs(q QueryLogQuery) ([]*models.OperationLog, int, err
 		where = append(where, "operation_content LIKE ?")
 		args = append(args, "%"+q.Keyword+"%")
 	}
-	whereSQL := strings.Join(where, " AND ")
+	return strings.Join(where, " AND "), args
+}
+
+// QueryLogsAll 全量导出查询（同一过滤条件，不分页；修复：导出曾复用分页查询，
+// PageSize 钳制 ≤500 导致导出静默截断为单页）。
+func (r *AuditRepo) QueryLogsAll(q QueryLogQuery) ([]*models.OperationLog, error) {
+	whereSQL, args := auditWhere(q)
+	rows, err := r.db.Query(`SELECT id, user_id, operation_type, operation_module,
+		operation_content, operation_result, ip_address, COALESCE(prev_hash,''), COALESCE(self_hash,''), created_at
+		FROM operation_logs WHERE `+whereSQL+" ORDER BY id", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*models.OperationLog{}
+	for rows.Next() {
+		l := &models.OperationLog{}
+		var ip, content, result, prevHash, selfHash sql.NullString
+		if err := rows.Scan(&l.ID, &l.UserID, &l.OperationType, &l.OperationModule,
+			&content, &result, &ip, &prevHash, &selfHash, &l.CreatedAt); err != nil {
+			return nil, err
+		}
+		l.OperationContent, l.OperationResult, l.IPAddress = content.String, result.String, ip.String
+		l.PrevHash, l.SelfHash = prevHash.String, selfHash.String
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+func (r *AuditRepo) QueryLogs(q QueryLogQuery) ([]*models.OperationLog, int, error) {
+	whereSQL, args := auditWhere(q)
 
 	var total int
 	if err := r.db.QueryRow(

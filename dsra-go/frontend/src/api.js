@@ -78,7 +78,7 @@ export const api = {
   backupDatabase: (path) => call(() => A().BackupDatabase(path, "127.0.0.1")),
   validateRestoreFile: (path) => call(() => A().ValidateRestoreFile(path)),
   restoreDatabase: (path) => call(() => A().RestoreDatabase(path, "127.0.0.1")),
-  exportAuditCSV: (q, path) => call(() => A().ExportAuditCSV(q, path, "127.0.0.1")),
+  exportAuditCSV: (path) => call(() => A().ExportAuditCSV({}, path, "127.0.0.1")),
   getThresholds: () => call(() => A().GetThresholds()),
   setThresholds: (high, medium) => call(() => A().SetThresholds(high, medium, "127.0.0.1")),
   getRetentionDays: () => call(() => A().GetLogRetentionDays()),

@@ -17,7 +17,16 @@ import (
 type AuditService struct{ repo *repositories.AuditRepo }
 
 // Log 记录一条操作日志。
+// userID<=0（未登录/系统事件，如登录失败、登出）解析到专用系统审计账户：
+// operation_logs.user_id 为 NOT NULL + 外键，直插 0 必然约束失败导致整条日志
+// 静默丢失（曾致登录失败/锁定类安全事件查无审计）。系统账户 is_active=0
+// 且口令哈希不可校验，无法用于登录。
 func (a *AuditService) Log(userID int64, opType, module, content, result, ip string) {
+	if userID <= 0 {
+		if sid, err := a.repo.EnsureSystemAuditUser(); err == nil {
+			userID = sid
+		}
+	}
 	_ = a.repo.LogOperation(userID, opType, module, content, result, ip)
 }
 

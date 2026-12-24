@@ -14,10 +14,10 @@ import (
 
 // SystemService 系统管理服务（P5）：备份/恢复、审计导出、阈值配置、临时清理、旧库导入。
 type SystemService struct {
-	repo     *repositories.SystemRepo
-	audit    *AuditService
+	repo       *repositories.SystemRepo
+	audit      *AuditService
 	interviews *repositories.InterviewRepo
-	dbPath   string // 数据库文件路径（Bootstrap 注入；恢复编排由 App 层执行）
+	dbPath     string // 数据库文件路径（Bootstrap 注入；恢复编排由 App 层执行）
 }
 
 // SetDBPath 注入数据库文件路径（备份/恢复/清理目录推导依据）。
@@ -93,8 +93,10 @@ func (s *SystemService) ReplaceCurrentDB(backupPath string) error {
 }
 
 // ExportAuditCSV 审计日志 CSV 导出（UTF-8 BOM + 中文表头，Excel 友好；写审计）。
+// 修复 P2：改用不分页的 QueryLogsAll——原先复用分页查询（PageSize 钳制 ≤500），
+// 导出静默截断为单页。
 func (s *SystemService) ExportAuditCSV(userID int64, q repositories.QueryLogQuery, csvPath, ip string) error {
-	logs, _, err := s.audit.repo.QueryLogs(q)
+	logs, err := s.audit.repo.QueryLogsAll(q)
 	if err != nil {
 		return err
 	}
@@ -208,8 +210,8 @@ func (s *SystemService) SetLogRetentionDays(userID int64, days int, ip string) e
 
 // CleanupResult 孤立文件清理结果。
 type CleanupResult struct {
-	Removed  int      `json:"removed"`
-	Kept     int      `json:"kept"`
+	Removed     int      `json:"removed"`
+	Kept        int      `json:"kept"`
 	RemovedList []string `json:"removed_list,omitempty"`
 }
 
@@ -260,11 +262,11 @@ func (s *SystemService) CleanupOrphanEvidence(userID int64, daysOld int, ip stri
 
 // LegacyImportSummary 旧库导入摘要（整库替换语义，由 App 层编排连接生命周期）。
 type LegacyImportSummary struct {
-	CurrentBackup  string `json:"current_backup"`
-	Projects       int    `json:"projects"`
-	Users          int    `json:"users"`
-	InterviewItems int    `json:"interview_items"`
-	HasLegacySchema bool  `json:"has_legacy_schema"`
+	CurrentBackup   string `json:"current_backup"`
+	Projects        int    `json:"projects"`
+	Users           int    `json:"users"`
+	InterviewItems  int    `json:"interview_items"`
+	HasLegacySchema bool   `json:"has_legacy_schema"`
 }
 
 // marshalForLog 供日志截断展示。
@@ -272,4 +274,3 @@ func marshalForLog(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
 }
-
