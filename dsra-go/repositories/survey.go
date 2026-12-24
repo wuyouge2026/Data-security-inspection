@@ -4,9 +4,24 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
+	"time"
 
 	"dsra-go/models"
 )
+
+// utcTextToLocalTime 将 UTC 墙钟串（CURRENT_TIMESTAMP 落库形态）转换为本地墙钟串。
+// 非 UTC 形态原样返回（兼容 Python 库历史数据）。
+func utcTextToLocalTime(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	if t, err := time.ParseInLocation("2006-01-02 15:04:05", s, time.UTC); err == nil {
+		return t.Local().Format("2006-01-02 15:04:05")
+	}
+	return s
+}
 
 // SurveyRepo 调研数据仓储（业务系统/分类分级/处理活动/安全措施/安全事件）。
 type SurveyRepo struct{ db *sql.DB }
@@ -82,7 +97,8 @@ func (r *SurveyRepo) ListDataActivities(projectID int64) ([]*models.DataActivity
 
 func (r *SurveyRepo) ListSecurityMeasures(projectID int64) ([]*models.SecurityMeasure, error) {
 	rows, err := r.db.Query(`SELECT id, project_id, measure_type, measure_name, implementation_status,
-		description, evaluation_date FROM security_measures WHERE project_id = ? ORDER BY id`, projectID)
+		description, CAST(evaluation_date AS TEXT) AS evaluation_date
+		FROM security_measures WHERE project_id = ? ORDER BY id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -112,8 +128,9 @@ func (r *SurveyRepo) InsertDataAssetStructured(projectID int64, appSystem, datab
 }
 
 func (r *SurveyRepo) ListSecurityIncidents(projectID int64) ([]*models.SecurityIncident, error) {
-	rows, err := r.db.Query(`SELECT id, project_id, incident_name, incident_date, incident_content,
-		incident_result, handling_measures FROM security_incidents WHERE project_id = ? ORDER BY id`, projectID)
+	rows, err := r.db.Query(`SELECT id, project_id, incident_name, CAST(incident_date AS TEXT) AS incident_date,
+		incident_content, incident_result, handling_measures
+		FROM security_incidents WHERE project_id = ? ORDER BY id`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -160,9 +177,12 @@ type ReportHistoryRecord struct {
 }
 
 // ListReportHistory 项目报告历史。
+// generated_at（TIMESTAMP，CURRENT_TIMESTAMP 为 UTC）CAST 剥离 decltype 后
+// 由后端转为本地墙钟串：修复前端按本地显示导致早 8 小时（P2）。
 func (r *HistoryRepo) ListReportHistory(projectID int64) ([]ReportHistoryRecord, error) {
 	rows, err := r.db.Query(`SELECT id, project_id, report_version, report_path, generated_by,
-		generated_at FROM report_history WHERE project_id = ? ORDER BY id DESC`, projectID)
+		CAST(generated_at AS TEXT) AS generated_at
+		FROM report_history WHERE project_id = ? ORDER BY id DESC`, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +199,7 @@ func (r *HistoryRepo) ListReportHistory(projectID int64) ([]ReportHistoryRecord,
 			rec.GeneratedBy = by.Int64
 		}
 		if at.Valid {
-			rec.GeneratedAt = at.String
+			rec.GeneratedAt = utcTextToLocalTime(at.String)
 		}
 		out = append(out, rec)
 	}

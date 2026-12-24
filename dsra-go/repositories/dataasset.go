@@ -310,8 +310,8 @@ func (r *AssetRepo) CreateReassessmentPlan(projectID int64, plannedDate, scopeNo
 
 // DueReassessmentPlans 到期计划（planned_date <= today 且 active；惰性策略：打开仪表盘时计算）。
 func (r *AssetRepo) DueReassessmentPlans(today string) ([]ReassessmentPlan, error) {
-	rows, err := r.db.Query(`SELECT id, project_id, planned_date, COALESCE(scope_note,''), status,
-		COALESCE(created_at,'') FROM reassessment_plans
+	rows, err := r.db.Query(`SELECT id, project_id, CAST(planned_date AS TEXT) AS planned_date,
+		COALESCE(scope_note,''), status, COALESCE(created_at,'') FROM reassessment_plans
 		WHERE status = 'active' AND planned_date <= ? ORDER BY planned_date`, today)
 	if err != nil {
 		return nil, err

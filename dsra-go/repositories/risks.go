@@ -184,7 +184,8 @@ func (r *RiskRepo) UpsertDisposal(p *models.RiskDisposal) error {
 func (r *RiskRepo) GetDisposal(riskID int64) (*models.RiskDisposal, error) {
 	d := &models.RiskDisposal{}
 	err := r.db.QueryRow(`SELECT id, risk_id, disposal_measures, priority, responsible_person,
-		deadline, completion_status, completion_date, residual_risk, recheck_level
+		CAST(deadline AS TEXT) AS deadline, completion_status,
+		CAST(completion_date AS TEXT) AS completion_date, residual_risk, recheck_level
 		FROM risk_disposal WHERE risk_id = ?`, riskID).
 		Scan(&d.ID, &d.RiskID, &d.DisposalMeasures, &d.Priority, &d.ResponsiblePerson,
 			&d.Deadline, &d.CompletionStatus, &d.CompletionDate, &d.ResidualRisk, &d.RecheckLevel)

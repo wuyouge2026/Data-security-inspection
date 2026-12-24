@@ -18,9 +18,13 @@ func NewProjectRepo(db *sql.DB) *ProjectRepo { return &ProjectRepo{db: db} }
 // ErrProjectNotFound 未找到项目。
 var ErrProjectNotFound = errors.New("project not found")
 
+// projectCols 日期列 CAST 剥离 decltype：修复驱动对 DATE/TIMESTAMP 声明列
+// 无条件 parseTime 导致 string 字段回读为 T/Z 形态（P1）。
 const projectCols = `id, name, organization, organization_code, address, contact_person,
 	contact_phone, data_security_officer, personal_info_officer, organization_type,
-	industry, operating_region, foreign_capital, assessment_start_date, assessment_end_date,
+	industry, operating_region, foreign_capital,
+	CAST(assessment_start_date AS TEXT) AS assessment_start_date,
+	CAST(assessment_end_date AS TEXT) AS assessment_end_date,
 	assessment_scope, assessment_type, involves_important_data, involves_core_data,
 	involves_personal_info, data_exit, created_by, created_at, updated_at, status`
 
