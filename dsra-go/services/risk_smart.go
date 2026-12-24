@@ -213,7 +213,7 @@ func (s *RiskService) AnalyzeBatchSmart(userID int64, riskIDs []int64, ip string
 		} else {
 			adv = adviseRule(r.RiskDescription, r.RiskCategory)
 		}
-		score, level := riskengine.AssessRisk(adv.Hazard, adv.Likelihood)
+		score, level := assessProductLevel(adv.Hazard, adv.Likelihood, s.thresholds)
 		hName, lName, stdLevel := riskengine.AssessStandard(adv.Hazard, adv.Likelihood)
 		if err := s.repo.UpsertAnalysis(r.ID, adv.Hazard, adv.Likelihood, float64(score), level, userID); err != nil {
 			return nil, err

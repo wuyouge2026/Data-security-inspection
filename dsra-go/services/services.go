@@ -64,6 +64,16 @@ func New(db *sql.DB) *Services {
 		projects:     repositories.NewProjectRepo(db),
 	}
 	policySvc := &PolicyService{audit: audit}
+	systemSvc := &SystemService{
+		repo:       repositories.NewSystemRepo(db),
+		interviews: repositories.NewInterviewRepo(db),
+		audit:      audit,
+	}
+	// 乘积法阈值统一从系统配置读取（修复：评定恒用默认阈值，SetThresholds 不生效）
+	thresholdsFn := func() (int, int) {
+		th := systemSvc.GetThresholds()
+		return th.High, th.Medium
+	}
 	return &Services{
 		DB: db,
 		Auth: &AuthService{
@@ -85,6 +95,7 @@ func New(db *sql.DB) *Services {
 			evidenceRepo: repositories.NewEvidenceImportRepo(db),
 			techRepo: repositories.NewTechCheckRepo(db),
 			audit: audit,
+			thresholds: thresholdsFn,
 		},
 		Audits: audit,
 		Evidence: &EvidenceService{
@@ -110,11 +121,7 @@ func New(db *sql.DB) *Services {
 			evidenceImports: repositories.NewEvidenceImportRepo(db),
 			audit:     audit,
 		},
-		System: &SystemService{
-			repo:       repositories.NewSystemRepo(db),
-			interviews: repositories.NewInterviewRepo(db),
-			audit:      audit,
-		},
+		System: systemSvc,
 		EvidenceImports: &EvidenceImportService{
 			repo:     repositories.NewEvidenceImportRepo(db),
 			risks:    repositories.NewRiskRepo(db),
@@ -148,7 +155,7 @@ func New(db *sql.DB) *Services {
 		Surveys:    &SurveyService{repo: repositories.NewSurveyRepo(db), audit: audit},
 		Assets:     &AssetService{repo: repositories.NewAssetRepo(db), audit: audit},
 		Classify:   &ClassifyService{assetRepo: repositories.NewAssetRepo(db), surveyRepo: repositories.NewSurveyRepo(db), interviewRepo: repositories.NewInterviewRepo(db), audit: audit},
-		Reassess:   &ReassessmentService{assetRepo: repositories.NewAssetRepo(db), riskRepo: repositories.NewRiskRepo(db), audit: audit},
+		Reassess:   &ReassessmentService{assetRepo: repositories.NewAssetRepo(db), riskRepo: repositories.NewRiskRepo(db), audit: audit, thresholds: thresholdsFn},
 		Plan:       &PlanService{projects: repositories.NewProjectRepo(db), team: repositories.NewTeamRepo(db), audit: audit},
 		RiskSource: &RiskSourceService{riskRepo: repositories.NewRiskRepo(db), projects: repositories.NewProjectRepo(db), audit: audit},
 		ReportTypeSvc: &ReportTypeService{projects: repositories.NewProjectRepo(db), audit: audit},

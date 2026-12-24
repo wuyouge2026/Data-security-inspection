@@ -24,6 +24,7 @@ func mapStr2(cond bool, a, b string) string {
 type RiskService struct {
 	repo  *repositories.RiskRepo
 	evidenceRepo *repositories.EvidenceImportRepo // 三源生成：安全核查补漏（LinkRisk）
+	thresholds func() (int, int) // 乘积法阈值（系统配置；New 注入，测试直构可为 nil）
 	nlp   *layera.NLPClient // 智能评定 sidecar（懒加载，不可用时降级规则）
 	nlpOnce bool
 	llm   *llm.LLMClient   // LLM 生成类 sidecar（懒加载，未启用/失败降级模板）
@@ -70,7 +71,7 @@ func (s *RiskService) Analyze(userID int64, riskID int64, hazard, likelihood int
 	if _, err := s.repo.GetRisk(riskID); err != nil {
 		return nil, err
 	}
-	score, level := riskengine.AssessRisk(hazard, likelihood)
+	score, level := assessProductLevel(hazard, likelihood, s.thresholds)
 	hName, lName, stdLevel := riskengine.AssessStandard(hazard, likelihood)
 	if err := s.repo.UpsertAnalysis(riskID, hazard, likelihood, float64(score), level, userID); err != nil {
 		s.audit.Log(userID, "保存", "风险分析",
@@ -97,7 +98,7 @@ func (s *RiskService) AnalyzeBatch(userID int64, riskIDs []int64, hazard, likeli
 	if hazard < 1 || hazard > 5 || likelihood < 1 || likelihood > 3 {
 		return nil, fmt.Errorf("参数越界：危害 1-5 / 可能性 1-3")
 	}
-	score, level := riskengine.AssessRisk(hazard, likelihood)
+	score, level := assessProductLevel(hazard, likelihood, s.thresholds)
 	hName, lName, stdLevel := riskengine.AssessStandard(hazard, likelihood)
 	out := make([]*AnalysisOutcome, 0, len(riskIDs))
 	for _, rid := range riskIDs {
@@ -257,7 +258,7 @@ func (s *RiskService) BatchAnalyze(userID, projectID int64, ip string) (map[stri
 		} else if l > 3 {
 			l = 3
 		}
-		score, level := riskengine.AssessRisk(h, l)
+		score, level := assessProductLevel(h, l, s.thresholds)
 		if err := s.repo.UpsertAnalysis(a.RiskID, h, l, float64(score), level, userID); err != nil {
 			return nil, err
 		}

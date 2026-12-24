@@ -3,6 +3,8 @@ package crypto
 import (
 	"bytes"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -25,6 +27,60 @@ func TestDecryptPythonEnc1File(t *testing.T) {
 	want := "DSRA-GO-INTEROP-TEST-2026-11-09 中文兼容测试 OK"
 	if string(plain) != want {
 		t.Errorf("decrypted = %q, want %q", plain, want)
+	}
+}
+
+// TestLoadOrCreateDataKeyCorruptKeyFailClosed 回归：密钥文件损坏时必须 fail-closed，
+// 保留损坏文件供恢复，禁止静默重新生成覆盖（否则历史密文永久不可解密）。
+func TestLoadOrCreateDataKeyCorruptKeyFailClosed(t *testing.T) {
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, ".evidence_key")
+	if err := os.WriteFile(keyPath, []byte("short-and-corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrCreateDataKey(keyPath); err == nil {
+		t.Fatal("corrupt key must fail closed, got nil error")
+	}
+	raw, rerr := os.ReadFile(keyPath)
+	if rerr != nil || string(raw) != "short-and-corrupt" {
+		t.Errorf("corrupt key file must be preserved, got err=%v content=%q", rerr, raw)
+	}
+	matches, _ := filepath.Glob(keyPath + ".corrupt-*")
+	if len(matches) != 1 {
+		t.Fatalf("corrupt backup copy not saved: %v", matches)
+	}
+	// 密钥不存在时正常创建路径不受影响
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	// 残留的 corrupt 备份不能干扰新钥创建
+	if err := os.Remove(matches[0]); err != nil {
+		t.Fatal(err)
+	}
+	k, err := LoadOrCreateDataKey(keyPath)
+	if err != nil || len(k) != dataKeyFileLen {
+		t.Fatalf("fresh create failed: len=%d err=%v", len(k), err)
+	}
+}
+
+// TestLoadOrCreateDataKeyUnreadableFailClosed 回归：密钥文件存在但不可读时
+// 禁止覆盖重生成。
+func TestLoadOrCreateDataKeyUnreadableFailClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("read-permission simulation unreliable on Windows")
+	}
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, ".evidence_key")
+	if err := os.WriteFile(keyPath, make([]byte, 32), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(keyPath, 0o600) }()
+	if _, err := LoadOrCreateDataKey(keyPath); err == nil {
+		t.Fatal("unreadable key must fail closed")
+	}
+	raw, _ := os.ReadFile(keyPath)
+	if len(raw) != 32 {
+		t.Error("existing key file must not be overwritten")
 	}
 }
 

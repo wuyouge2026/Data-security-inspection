@@ -22,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/crypto/bcrypt"
 	"golang.org/x/crypto/pbkdf2"
@@ -77,13 +78,33 @@ func GenerateDataKey() ([]byte, error) {
 
 // LoadOrCreateDataKey 加载（或首次创建）数据密钥文件。
 // keyPath 为空时使用默认路径 data/evidence/.evidence_key（调用方 cwd 已锚定 data 上级）。
+//
+// fail-closed 语义（修复 P1：损坏/不可读密钥禁止静默重新生成覆盖）：
+// 密钥是全部历史证据（DSRA-ENC1）的唯一解密依据，任何“读得到但不对”的情况
+// 都必须终止并保留现场，否则半写/截断的密钥文件会被新钥覆盖，历史密文永久不可解。
 func LoadOrCreateDataKey(keyPath string) ([]byte, error) {
 	if keyPath == "" {
 		keyPath = filepath.Join("data", "evidence", ".evidence_key")
 	}
-	if k, err := os.ReadFile(keyPath); err == nil && len(k) == dataKeyFileLen {
-		return k, nil
+	if k, err := os.ReadFile(keyPath); err == nil {
+		if len(k) == dataKeyFileLen {
+			return k, nil
+		}
+		// 密钥文件存在但长度不对：损坏（半写/截断/外部改动）。保留现场并拒绝服务。
+		backup := keyPath + fmt.Sprintf(".corrupt-%d", time.Now().Unix())
+		if cpErr := os.WriteFile(backup, k, 0o600); cpErr != nil {
+			return nil, fmt.Errorf("证据密钥损坏（长度 %d，应为 %d），且备份副本保存失败: %w",
+				len(k), dataKeyFileLen, cpErr)
+		}
+		return nil, fmt.Errorf(
+			"证据密钥损坏（长度 %d，应为 %d），已保留至 %s；拒绝自动重新生成以免历史证据永久不可解密，"+
+				"请从备份恢复密钥或确认丢弃后手动删除该文件",
+			len(k), dataKeyFileLen, backup)
+	} else if !os.IsNotExist(err) {
+		// 存在但读不了（权限/IO）：同样禁止覆盖重生成
+		return nil, fmt.Errorf("证据密钥文件存在但不可读（拒绝覆盖重生成）: %w", err)
 	}
+	// 密钥确实不存在：首次创建
 	k, err := GenerateDataKey()
 	if err != nil {
 		return nil, err

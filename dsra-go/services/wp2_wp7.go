@@ -20,9 +20,8 @@ func cryptoBuildEVI(sources []crypto.EVISource, outPath, password string) (strin
 	return crypto.BuildEVI(sources, outPath, password, map[string]any{"purpose": "reassessment-archive"})
 }
 
-func riskEngineAssess(hazard, likelihood int) (int, string) {
-	score, level := riskengine.AssessRisk(hazard, likelihood)
-	return score, level
+func riskEngineAssess(hazard, likelihood int, thresholds func() (int, int)) (int, string) {
+	return assessProductLevel(hazard, likelihood, thresholds)
 }
 
 func filepathBase(p string) string { return baseName(p) }
@@ -199,6 +198,18 @@ type ReassessmentService struct {
 	assetRepo *repositories.AssetRepo
 	riskRepo  *repositories.RiskRepo
 	audit     *AuditService
+	thresholds func() (int, int) // 乘积法阈值（系统配置；New 注入）
+}
+
+// assessProductLevel 乘积法评定（可配置阈值）。修复 P1：此前全部评定路径
+// 恒用 riskengine 默认阈值 15/6，系统设置改阈值不生效；现统一从系统配置读取。
+func assessProductLevel(h, l int, thresholds func() (int, int)) (int, string) {
+	high, medium := riskengine.DefaultHighThreshold, riskengine.DefaultMediumThreshold
+	if thresholds != nil {
+		high, medium = thresholds()
+	}
+	score := riskengine.CalculateRiskScore(h, l)
+	return score, riskengine.ClassifyScore(score, high, medium)
 }
 
 // CreateReassessmentPlan 创建复评计划（写审计）。
@@ -248,7 +259,7 @@ func (s *ReassessmentService) RecomputeAndSnapshot(userID, projectID int64, ip s
 		} else if l > 3 {
 			l = 3
 		}
-		score, level := riskEngineAssess(h, l)
+		score, level := riskEngineAssess(h, l, s.thresholds)
 		if err := s.riskRepo.UpsertAnalysis(a.RiskID, h, l, float64(score), level, userID); err != nil {
 			return nil, err
 		}

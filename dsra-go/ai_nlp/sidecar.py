@@ -221,9 +221,30 @@ def handle(req):
 def main():
     global MODEL_DIR
     if not MODEL_DIR:
-        # 默认向上两级找模型目录（dsra_software/chinese-roberta-wwm-ext）
-        cand = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "chinese-roberta-wwm-ext")
-        MODEL_DIR = os.path.abspath(cand)
+        # 本地模型目录解析：模型随仓库放在 dsra-go/chinese-roberta-wwm-ext
+        # （ai_nlp 的上一级）；兼容旧布局 dsra_software/（再上一级）。
+        # 修复：原默认只找上一级路径（差一级），导致本地目录永不命中、
+        # 回退到 HuggingFace hub——离线/网络抖动环境下加载失败。
+        here = os.path.dirname(os.path.abspath(__file__))
+        for cand in (os.path.join(here, "..", "chinese-roberta-wwm-ext"),
+                     os.path.join(here, "..", "..", "chinese-roberta-wwm-ext")):
+            if os.path.isdir(cand):
+                MODEL_DIR = os.path.abspath(cand)
+                break
+        if not MODEL_DIR:
+            MODEL_DIR = os.path.abspath(os.path.join(here, "..", "chinese-roberta-wwm-ext"))
+    if os.path.isdir(MODEL_DIR):
+        # 本地目录加载时强制离线：禁止 transformers 探测 HF hub（离线单机口径，
+        # 消除网络抖动导致的加载失败）。
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
+    else:
+        # fail-fast：模型目录不存在时禁止把目录名当 hub 仓库名去连 HF——
+        # 网络不可达时 transformers 重试会拖满超时（曾致 Go 侧测试挂死 10 分钟）。
+        # 对齐 INV-1：模型缺失由 Go 侧降级为纯规则模式。
+        print(json.dumps({"ok": False, "error": f"模型目录不存在: {MODEL_DIR}", "fatal": True},
+                         ensure_ascii=False), flush=True)
+        sys.exit(1)
     try:
         model_name = load_model()
         load_risk_anchors()

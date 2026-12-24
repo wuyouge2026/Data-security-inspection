@@ -38,6 +38,11 @@ func (r *InterviewRepo) ImportItemsJSON(path string) (int, error) {
 	if err := json.Unmarshal(data, &items); err != nil {
 		return 0, fmt.Errorf("parse items json: %w", err)
 	}
+	return r.upsertItems(items)
+}
+
+// upsertItems 按 item_code 幂等 UPSERT（同码替换内容，新码追加；单事务）。
+func (r *InterviewRepo) upsertItems(items []itemJSON) (int, error) {
 	tx, err := r.db.Begin()
 	if err != nil {
 		return 0, err
@@ -192,6 +197,7 @@ func (r *InterviewRepo) ListResults(projectID int64) ([]*models.InterviewResult,
 
 // QuestionBankMeta 题库包 manifest。
 type QuestionBankMeta struct {
+	ItemCount int `json:"item_count,omitempty"`
 	StdID     string `json:"std_id"`
 	Name      string `json:"name"`
 	Version   string `json:"version"`
@@ -214,6 +220,8 @@ func (r *InterviewRepo) LoadQuestionBank(projectID int64) (string, []*models.Int
 
 // ImportQuestionBank 导入题库包 JSON（AC-017：校验清单——ID 唯一、必填列齐全、version 存在；
 // 校验失败返回 errors 不落库，INV-4）。
+// 修复：原先仅落盘 data/questionbanks/ 无任何消费方，导入不生效；现按 item_code
+// UPSERT 进 interview_items（同码替换内容、新码追加），导入立即生效且结果外键闭环。
 func (r *InterviewRepo) ImportQuestionBank(path string) (*QuestionBankMeta, []string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -237,7 +245,7 @@ func (r *InterviewRepo) ImportQuestionBank(path string) (*QuestionBankMeta, []st
 	if err := json.Unmarshal(raw, &pack); err != nil {
 		return nil, nil, fmt.Errorf("题库包 JSON 解析失败: %w", err)
 	}
-	var errs []string
+		var errs []string
 	if pack.StdID == "" || pack.Version == "" {
 		errs = append(errs, "缺 std_id 或 version")
 	}
@@ -261,7 +269,19 @@ func (r *InterviewRepo) ImportQuestionBank(path string) (*QuestionBankMeta, []st
 	}
 	meta := &QuestionBankMeta{StdID: pack.StdID, Name: pack.Name, Version: pack.Version,
 		UpdatedAt: pack.UpdatedAt, Source: path}
-	// 落盘 data/questionbanks/<std_id>.json（离线可替换）
+	// 立即生效：条目按 item_code UPSERT 进 interview_items
+	var parsed struct {
+		Items []itemJSON `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		return nil, nil, fmt.Errorf("题库包条目解析失败: %w", err)
+	}
+	n, err := r.upsertItems(parsed.Items)
+	if err != nil {
+		return nil, nil, err
+	}
+	meta.ItemCount = n
+	// 落盘 data/questionbanks/<std_id>.json（离线可替换的包源记录）
 	if err := os.MkdirAll(filepath.Join("data", "questionbanks"), 0o755); err != nil {
 		return nil, nil, err
 	}

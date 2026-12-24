@@ -118,10 +118,14 @@ func TestSystemService(t *testing.T) {
 	}
 	orphan := filepath.Join(evDir, "orphan.bin")
 	kept := filepath.Join(evDir, "kept.bin")
+	keyFile := filepath.Join(evDir, ".evidence_key")
 	if err := os.WriteFile(orphan, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(kept, []byte("y"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyFile, make([]byte, 32), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	old := time.Now().AddDate(0, 0, -30)
@@ -129,6 +133,9 @@ func TestSystemService(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.Chtimes(kept, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(keyFile, old, old); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Evidence.repo.SaveEvidenceMaterial(&models.EvidenceMaterial{
@@ -148,6 +155,13 @@ func TestSystemService(t *testing.T) {
 	}
 	if _, err := os.Stat(orphan); !os.IsNotExist(err) {
 		t.Error("orphan should be removed")
+	}
+	// 回归：清理不得删掉证据加密密钥（P0：误删 .evidence_key 会致全部证据不可解密）
+	if _, err := os.Stat(keyFile); err != nil {
+		t.Error(".evidence_key must never be removed by cleanup")
+	}
+	if cr.Kept != 1 {
+		t.Errorf("kept = %d, want 1 (referenced only; key file skipped silently)", cr.Kept)
 	}
 
 	// ---- 审计 CSV 导出 ----

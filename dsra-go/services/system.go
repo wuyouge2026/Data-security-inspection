@@ -223,6 +223,11 @@ func (s *SystemService) CleanupOrphanEvidence(userID int64, daysOld int, ip stri
 		if e.IsDir() {
 			continue
 		}
+		// 跳过点开头文件：.evidence_key 是全部证据（DSRA-ENC1）的唯一随机密钥，
+		// 不登记进 evidence_materials 表，被当孤立文件删除会致历史证据永久不可解密。
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
 		fp := filepath.Join(evidenceDir, e.Name())
 		info, err := e.Info()
 		if err != nil || info.ModTime().After(cutoff) {
