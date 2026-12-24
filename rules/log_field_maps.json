@@ -1,0 +1,39 @@
+{
+  "_comment": "连接日志字段映射模板（P1-3）。key 为模板名，value 为 {原始字段: 标准字段}；标准字段：src_ip/dst_ip/port/proto/bytes/app/user/domain/dst_domain",
+  "firewall_generic": {
+    "srcaddr": "src_ip",
+    "dstaddr": "dst_ip",
+    "dstport": "port",
+    "protocol": "proto",
+    "bytes_out": "bytes"
+  },
+  "aws_vpc_flow": {
+    "srcaddr": "src_ip",
+    "dstaddr": "dst_ip",
+    "dstport": "port",
+    "protocol": "proto",
+    "bytes": "bytes"
+  },
+  "aliyun_slb": {
+    "client_ip": "src_ip",
+    "backend_ip": "dst_ip",
+    "server_port": "port",
+    "protocol": "proto",
+    "body_bytes_sent": "bytes",
+    "host": "domain"
+  },
+  "waf_http": {
+    "src_ip": "src_ip",
+    "dest_ip": "dst_ip",
+    "dest_port": "port",
+    "host": "domain",
+    "url": "app"
+  },
+  "proxy_squid": {
+    "client": "src_ip",
+    "server": "dst_ip",
+    "port": "port",
+    "url": "dst_domain",
+    "bytes": "bytes"
+  }
+}

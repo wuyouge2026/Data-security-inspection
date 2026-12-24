@@ -1,0 +1,77 @@
+{
+  "_readme": "A3 TLS/加密配置核查规则。取证格式：nginx / Apache / HAProxy 等 SSL 配置文件导出（ssl_protocols / ssl_ciphers 指令行）。tokens_banned 语义：值按非字母数字拆分，命中禁用项即不符合；命中强算法项即符合；否则部分符合（转人工）。握手记录与证书文件由 cert_inspector.py 专项检测，不在此规则集内。",
+  "rule_set": "tls_config",
+  "check_type": "encryption_tls",
+  "version": "1.1.0",
+  "parser_type": "ini",
+  "file_patterns": [
+    ".conf",
+    ".cfg",
+    ".ini",
+    ".cnf",
+    ".txt"
+  ],
+  "content_patterns": [
+    "ssl_protocols",
+    "ssl_ciphers",
+    "SSLEngine",
+    "ssl-prefer-server-ciphers"
+  ],
+  "applies_to_items": [
+    "3-1-1-001",
+    "3-6-1-002"
+  ],
+  "rules": [
+    {
+      "id": "TLS-PROTO-CONFIG",
+      "type": "kv",
+      "name": "TLS 协议版本配置",
+      "item_code": "3-6-1-002",
+      "key": "ssl_protocols",
+      "op": "tokens_banned",
+      "banned": [
+        "sslv2",
+        "sslv3",
+        "tlsv1",
+        "tlsv1.0",
+        "tlsv1.1"
+      ],
+      "required_strong": [
+        "tlsv1.3",
+        "tlsv1.2"
+      ],
+      "no_strong_as": "partial",
+      "missing_as": "partial",
+      "advice": "建议仅启用 TLSv1.2 与 TLSv1.3（nginx：ssl_protocols TLSv1.2 TLSv1.3;）；SSLv3/TLS1.0/TLS1.1 存在已知攻击应禁用。若服务由网关/负载均衡统一终结 TLS，请人工核实其协议配置。"
+    },
+    {
+      "id": "TLS-CIPHER-CONFIG",
+      "type": "kv",
+      "name": "加密套件配置",
+      "item_code": "3-6-1-002",
+      "key": "ssl_ciphers",
+      "op": "tokens_banned",
+      "banned": [
+        "rc4",
+        "3des",
+        "des-cbc",
+        "des",
+        "md5",
+        "null",
+        "exp",
+        "anon",
+        "psk",
+        "seed"
+      ],
+      "required_strong": [
+        "gcm",
+        "chacha20",
+        "poly1305"
+      ],
+      "no_strong_as": "partial",
+      "missing_as": "partial",
+      "advice": "建议套件仅保留 AEAD 算法（参考：ECDHE+AESGCM:ECDHE+CHACHA20），禁用 RC4/3DES/CBC 模式/匿名套件；推荐附加 !aNULL:!eNULL:!MD5:!3DES。"
+    }
+  ],
+  "updated_at": "2026-11-13"
+}

@@ -1,0 +1,118 @@
+package services
+
+import (
+	"errors"
+	"fmt"
+	"unicode"
+
+	"dsra-go/models"
+	"dsra-go/repositories"
+)
+
+// ---------------------------------------------------------------------------
+// 审计服务（埋点由各服务显式调用；审计失败不阻断业务，仅回传错误信息）
+// ---------------------------------------------------------------------------
+
+// AuditService 操作日志服务。
+type AuditService struct{ repo *repositories.AuditRepo }
+
+// Log 记录一条操作日志。
+func (a *AuditService) Log(userID int64, opType, module, content, result, ip string) {
+	_ = a.repo.LogOperation(userID, opType, module, content, result, ip)
+}
+
+// Query 分页查询日志。
+func (a *AuditService) Query(q repositories.QueryLogQuery) ([]*models.OperationLog, int, error) {
+	return a.repo.QueryLogs(q)
+}
+
+// VerifyChain 操作日志哈希链全链校验（O15 对齐）。
+func (a *AuditService) VerifyChain() (*repositories.AuditChainVerifyResult, error) {
+	return a.repo.VerifyChain()
+}
+
+// ---------------------------------------------------------------------------
+// 认证服务
+// ---------------------------------------------------------------------------
+
+// AuthService 登录 / 改密。
+type AuthService struct {
+	repo  *repositories.UserRepo
+	audit *AuditService
+}
+
+// EnsureBootstrap 创建默认管理员（幂等）。
+func (a *AuthService) EnsureBootstrap() error { return a.repo.EnsureDefaultAdmin() }
+
+// GetUserByID 按 ID 查询用户（改密后刷新会话用）。
+func (a *AuthService) GetUserByID(id int64) (*models.User, error) { return a.repo.GetByID(id) }
+
+// Login 登录（O11 对齐：连续 5 次失败锁 5 分钟；成功返回用户并清零失败计数）。
+func (a *AuthService) Login(username, password, ip string) (*models.User, error) {
+	if locked, lockMsg := a.repo.IsLoginLocked(username); locked {
+		a.audit.Log(0, "登录", "认证", "用户 "+username+" 尝试登录", "失败："+lockMsg, ip)
+		return nil, fmt.Errorf("%s", lockMsg)
+	}
+	u, err := a.repo.Authenticate(username, password)
+	if err != nil {
+		_ = a.repo.RecordLoginFailure(username)
+		a.audit.Log(0, "登录", "认证", "用户 "+username+" 尝试登录", "失败：账号或口令错误", ip)
+		return nil, err
+	}
+	_ = a.repo.ClearLoginFailures(username)
+	_ = a.repo.TouchLastLogin(u.ID)
+	a.audit.Log(u.ID, "登录", "认证", "用户 "+username+" 登录系统", "成功", ip)
+	return u, nil
+}
+
+// ValidatePasswordComplexity 口令复杂度：≥8 位且含大小写字母、数字、特殊字符。
+func ValidatePasswordComplexity(pw string) error {
+	if len([]rune(pw)) < 8 {
+		return fmt.Errorf("口令长度不足 8 位")
+	}
+	var hasUpper, hasLower, hasDigit, hasSpecial bool
+	for _, r := range pw {
+		switch {
+		case unicode.IsUpper(r):
+			hasUpper = true
+		case unicode.IsLower(r):
+			hasLower = true
+		case unicode.IsDigit(r):
+			hasDigit = true
+		case !unicode.IsLetter(r) && !unicode.IsDigit(r):
+			hasSpecial = true
+		}
+	}
+	if !hasUpper || !hasLower || !hasDigit || !hasSpecial {
+		return fmt.Errorf("口令须包含大写字母、小写字母、数字与特殊字符")
+	}
+	return nil
+}
+
+// ChangePassword 自助修改密码（校验旧口令 + 复杂度策略），写审计；
+// 成功后自动清零强制改密标志（仓储层处理）。
+func (a *AuthService) ChangePassword(userID int64, oldPassword, newPassword, ip string) error {
+	if err := ValidatePasswordComplexity(newPassword); err != nil {
+		a.audit.Log(userID, "修改密码", "认证", "口令修改被拒绝", "失败："+err.Error(), ip)
+		return err
+	}
+	if err := a.repo.UpdatePassword(userID, oldPassword, newPassword); err != nil {
+		a.audit.Log(userID, "修改密码", "认证", "口令修改失败", "失败："+err.Error(), ip)
+		return err
+	}
+	a.audit.Log(userID, "修改密码", "认证", "口令修改成功", "成功", ip)
+	return nil
+}
+
+// ErrMustChangePassword 强制改密拦截错误（绑定层据此要求先改密）。
+var ErrMustChangePassword = errors.New(
+	"当前账户使用初始口令，必须先修改密码后才能继续（左侧用户区 → 修改密码）")
+
+// EnforceMustChangePassword 强制改密门禁：must_change_password=1 的账户
+// 仅放行改密操作（审计修复 #4——文档声明的强制改密落地）。
+func (a *AuthService) EnforceMustChangePassword(u *models.User) error {
+	if u != nil && u.MustChangePassword {
+		return ErrMustChangePassword
+	}
+	return nil
+}

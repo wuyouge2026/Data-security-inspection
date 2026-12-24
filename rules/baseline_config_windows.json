@@ -1,0 +1,84 @@
+{
+  "_readme": "A1 Windows 密码策略核查规则。支持两种取证导出格式：①secedit /export 导出的 .inf/.txt（键=值）；②net accounts 命令输出（中英文冒号格式）。键名在解析层统一归一化（min_pwd_len / pwd_complexity / max_pwd_age / lockout_threshold）。",
+  "rule_set": "windows_password_policy",
+  "check_type": "config_baseline",
+  "version": "1.1.0",
+  "parser_type": "kv_text",
+  "file_patterns": [
+    ".txt",
+    ".inf",
+    ".csv",
+    ".log"
+  ],
+  "content_patterns": [
+    "MinimumPasswordLength",
+    "密码长度最小值",
+    "MaximumPasswordAge",
+    "密码最长使用期限",
+    "LockoutBadCount",
+    "锁定阈值"
+  ],
+  "applies_to_items": [
+    "3-2-1-001",
+    "3-2-1-003"
+  ],
+  "rules": [
+    {
+      "id": "WIN-PWD-MIN-LEN",
+      "type": "kv",
+      "name": "口令最小长度",
+      "item_code": "3-2-1-001",
+      "key": "min_pwd_len",
+      "op": "ge",
+      "threshold": 8,
+      "partial_threshold": 6,
+      "missing_as": "partial",
+      "advice": "建议口令最小长度不小于 8 位（重要系统建议 12 位以上）；6-7 位视为部分符合，需结合复杂度策略综合判断。"
+    },
+    {
+      "id": "WIN-PWD-COMPLEXITY",
+      "type": "kv",
+      "name": "口令复杂度要求",
+      "item_code": "3-2-1-001",
+      "key": "pwd_complexity",
+      "op": "in_values",
+      "values": [
+        "1",
+        "enabled",
+        "启用",
+        "已启用",
+        "true",
+        "yes"
+      ],
+      "missing_as": "partial",
+      "advice": "建议启用密码复杂性要求（包含大小写字母、数字、特殊字符中的至少三类）。"
+    },
+    {
+      "id": "WIN-PWD-MAX-AGE",
+      "type": "kv",
+      "name": "口令最长使用期限",
+      "item_code": "3-2-1-001",
+      "key": "max_pwd_age",
+      "op": "range",
+      "min": 1,
+      "max": 90,
+      "zero_means_fail": true,
+      "missing_as": "partial",
+      "advice": "建议口令最长使用期限不超过 90 天；设置为 0 表示口令永不过期，需整改。超过 90 天视为部分符合。"
+    },
+    {
+      "id": "WIN-LOCKOUT-THRESHOLD",
+      "type": "kv",
+      "name": "账户锁定阈值",
+      "item_code": "3-2-1-003",
+      "key": "lockout_threshold",
+      "op": "range",
+      "min": 5,
+      "max": 10,
+      "zero_means_fail": true,
+      "missing_as": "partial",
+      "advice": "建议账户锁定阈值设置为 5-10 次（0 表示不锁定，无法抵御口令暴力破解）；超过 10 次视为部分符合。"
+    }
+  ],
+  "updated_at": "2026-11-13"
+}

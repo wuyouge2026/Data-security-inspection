@@ -1,0 +1,13 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "dsra-go",
+  "outputfilename": "DSRA-Go",
+  "frontend:dir": "frontend",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "info": {
+    "productName": "单机版数据安全风险评估软件",
+    "productVersion": "2.0.0-dev",
+    "comments": "基于 GB/T 45577-2025（Go 重写版）"
+  }
+}

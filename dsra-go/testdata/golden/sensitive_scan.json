@@ -1,0 +1,89 @@
+{
+ "file_sha256": "e2b414f49a98009fd34230231a8e3fa97622bf79cf9a445e16362a07bc2d60f5",
+ "file_name": "sensitive_sample.csv",
+ "patterns": [
+  {
+   "id": "SENS-IDCARD",
+   "name": "居民身份证号",
+   "item_code": "3-4-1-003",
+   "hits": 5,
+   "first_line": 2,
+   "last_line": 18,
+   "samples": [
+    "307492********3526",
+    "642566********296X",
+    "345572********9301"
+   ],
+   "verdict": "partial"
+  },
+  {
+   "id": "SENS-MOBILE",
+   "name": "手机号码",
+   "item_code": "3-4-1-003",
+   "hits": 5,
+   "first_line": 2,
+   "last_line": 18,
+   "samples": [
+    "138****4624",
+    "186****7100",
+    "138****4624"
+   ],
+   "verdict": "partial"
+  },
+  {
+   "id": "SENS-BANKCARD",
+   "name": "银行卡号（疑似）",
+   "item_code": "3-5-1-002",
+   "hits": 5,
+   "first_line": 2,
+   "last_line": 17,
+   "samples": [
+    "************4763",
+    "*********9474",
+    "************3025"
+   ],
+   "verdict": "partial"
+  },
+  {
+   "id": "SENS-PASSPORT",
+   "name": "中国护照号",
+   "item_code": "3-4-1-003",
+   "hits": 0,
+   "first_line": 0,
+   "last_line": 0,
+   "samples": null,
+   "verdict": "not_found"
+  },
+  {
+   "id": "SENS-USCC",
+   "name": "统一社会信用代码",
+   "item_code": "3-4-1-003",
+   "hits": 0,
+   "first_line": 0,
+   "last_line": 0,
+   "samples": null,
+   "verdict": "not_found"
+  },
+  {
+   "id": "SENS-HIGHENTROPY",
+   "name": "高熵密钥串（疑似凭据）",
+   "item_code": "3-4-1-003",
+   "hits": 0,
+   "first_line": 0,
+   "last_line": 0,
+   "samples": null,
+   "verdict": "not_found"
+  }
+ ],
+ "tokens": {
+  "id1": "307492652071373526",
+  "id2": "64256639961324296X",
+  "id3": "345572728351029301",
+  "id_bad": "643489289767078219",
+  "mob1": "13833294624",
+  "mob2": "18600097100",
+  "mob_bad": "12345678901",
+  "bank16": "1311062161304763",
+  "bank13": "6963944839474"
+ }
+}

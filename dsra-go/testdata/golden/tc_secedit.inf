@@ -1,0 +1,10 @@
+[Version]
+signature="$CHICAGO$"
+Revision=1
+
+[System Access]
+MinimumPasswordLength = 12
+PasswordComplexity = Enabled
+MaximumPasswordAge = 0
+MinimumPasswordAge = 1
+LockoutBadCount = 3

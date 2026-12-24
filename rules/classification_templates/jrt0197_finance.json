@@ -1,0 +1,22 @@
+{
+ "id": "jrt0197_finance",
+ "name": "JR/T 0197-2020 金融数据分类分级规则",
+ "version": "1.0.0",
+ "updated_at": "2026-12-04",
+ "data_levels": ["C4", "C3", "C2", "C1"],
+ "default_level": "C2",
+ "match_rules": [
+  {"field_kw": "id_card", "pattern_id": "SENS-IDCARD", "level": "C3", "item_code": "3-2-2-001"},
+  {"field_kw": "bank_card", "pattern_id": "SENS-BANKCARD", "level": "C3", "item_code": "3-2-2-001"},
+  {"field_kw": "card_no", "pattern_id": "SENS-BANKCARD", "level": "C3", "item_code": "3-2-2-001"},
+  {"field_kw": "password", "pattern_id": "", "level": "C4", "item_code": "3-2-2-001"},
+  {"field_kw": "cvv", "pattern_id": "", "level": "C4", "item_code": "3-2-2-001"},
+  {"field_kw": "pin", "pattern_id": "", "level": "C4", "item_code": "3-2-2-001"},
+  {"field_kw": "account_balance", "pattern_id": "", "level": "C3", "item_code": "3-2-2-001"},
+  {"field_kw": "transaction", "pattern_id": "", "level": "C3", "item_code": "3-2-2-001"},
+  {"field_kw": "phone", "pattern_id": "SENS-MOBILE", "level": "C2", "item_code": "3-2-2-001"},
+  {"field_kw": "email", "pattern_id": "SENS-EMAIL", "level": "C2", "item_code": "3-2-2-001"},
+  {"field_kw": "address", "pattern_id": "", "level": "C2", "item_code": "3-2-2-001"},
+  {"field_kw": "name", "pattern_id": "", "level": "C2", "item_code": "3-2-2-001"}
+ ]
+}

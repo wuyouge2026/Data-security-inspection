@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>单机版数据安全风险评估软件</title>
+  <script>
+    // 全局错误浮层：Vue 崩溃时错误仍可见（白屏诊断兜底）
+    (function () {
+      function showOverlay(text) {
+        try {
+          var box = document.getElementById("global-error-overlay");
+          if (!box) {
+            box = document.createElement("div");
+            box.id = "global-error-overlay";
+            box.style.cssText = "position:fixed;bottom:12px;left:12px;right:12px;z-index:99999;" +
+              "background:#fef2f2;color:#991b1b;border:2px solid #fca5a5;border-radius:8px;" +
+              "padding:10px 14px;font:12px/1.6 Consolas,monospace;white-space:pre-wrap;" +
+              "max-height:45vh;overflow:auto;cursor:pointer;";
+            box.title = "点击复制";
+            box.onclick = function () { try { navigator.clipboard.writeText(box.textContent); } catch (e) {} };
+            (document.body || document.documentElement).appendChild(box);
+          }
+          box.textContent = (box.textContent ? box.textContent + "\n---\n" : "") + String(text).slice(0, 4000);
+        } catch (e) { /* ignore */ }
+      }
+      function fmtErr(e) {
+        if (!e) return String(e);
+        if (e.stack) return e.stack;
+        try { return JSON.stringify(e, Object.getOwnPropertyNames(e || {})); } catch (_) { return String(e); }
+      }
+      window.onerror = function (msg, src, line, col, err) {
+        var text = "JS ERROR: " + fmtErr(err || msg) + " @ " + (src || "?") + ":" + line + ":" + col;
+        showOverlay(text);
+        document.title = "[ERROR] " + String(msg).slice(0, 80);
+      };
+      window.addEventListener("unhandledrejection", function (e) {
+        var text = "UNHANDLED REJECTION: " + fmtErr(e.reason);
+        showOverlay(text);
+        document.title = "[REJECTION] " + text.slice(0, 80);
+      });
+      window.addEventListener("error", function (e) {
+        if (e.error) {
+          showOverlay("WINDOW ERROR: " + fmtErr(e.error));
+          document.title = "[WINERR] " + fmtErr(e.error).slice(0, 80);
+        }
+      }, true);
+    })();
+  </script>
+</head>
+<body>
+  <div id="app"><div style="padding:40px;background:#ffff00;color:#ff0000;font-size:24px;font-weight:bold;border:3px solid red;">⚠ 渲染探针：如果你能看到这行黄色文字 → WebView2 正常，Vue 层有 bug<br>如果看不到黄色文字 → WebView2 渲染被阻止（DLP/安全软件干扰）</div></div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

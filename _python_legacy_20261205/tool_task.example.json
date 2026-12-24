@@ -1,0 +1,45 @@
+{
+  "name": "示例：客户现场技术核查批处理",
+  "authorization": "AUTH-2026-001",
+  "operator": "张三",
+  "project_id": null,
+  "concurrency": 2,
+  "password": "",
+  "output_dir": "",
+  "tasks": [
+    {
+      "tool": "db-scan",
+      "credentials_csv": "credentials.csv",
+      "weak": false,
+      "sensitive": true,
+      "config_checks": true,
+      "sampling": {"max_tables": 50, "max_rows": 20},
+      "concurrency": 4
+    },
+    {
+      "tool": "api",
+      "urls_file": "urls.txt",
+      "level": "standard",
+      "concurrency": 3,
+      "delay": 0.3,
+      "retries": 1,
+      "headers": {"Cookie": "SESSION=REPLACE_ME"}
+    },
+    {
+      "tool": "outbound",
+      "log": "firewall_conn.csv",
+      "field_map": "firewall_generic",
+      "domain_map": "dns_map.csv"
+    },
+    {
+      "tool": "pcap",
+      "dir": "captures",
+      "max_packets": 200000
+    },
+    {
+      "tool": "backup",
+      "dir": "backups",
+      "deep": true
+    }
+  ]
+}

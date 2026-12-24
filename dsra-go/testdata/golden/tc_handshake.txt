@@ -1,0 +1,6 @@
+depth=0 CN = test-server
+verify error: self signed certificate
+New, TLSv1.0, Cipher is RC4-SHA
+Server public key is 2048 bit
+Protocol : TLSv1.2
+Cipher    : ECDHE-RSA-AES256-GCM-SHA384

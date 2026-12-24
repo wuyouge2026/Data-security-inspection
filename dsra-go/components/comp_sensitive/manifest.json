@@ -1,0 +1,8 @@
+{
+  "name": "comp_sensitive",
+  "version": "1.0.0",
+  "protocol": "stdio-json-v1",
+  "binary": "comp_sensitive.exe",
+  "capabilities": ["sensitive_scan"],
+  "_note": "参考可选组件：敏感模式扫描（与主程序规则语义一致的独立实现）。构建：cd components/comp_sensitive && go build -o comp_sensitive.exe ."
+}

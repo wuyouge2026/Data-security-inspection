@@ -1,0 +1,22 @@
+{
+ "id": "gbt43697_general",
+ "name": "GB/T 43697-2023 数据分类分级通用规则",
+ "version": "1.0.0",
+ "updated_at": "2026-12-04",
+ "data_levels": ["核心数据", "重要数据", "一般数据"],
+ "default_level": "一般数据",
+ "match_rules": [
+  {"field_kw": "id_card", "pattern_id": "SENS-IDCARD", "level": "重要数据", "item_code": "3-2-1-001", "field_kw_alias": ["身份证", "证件号", "idcard", "cert_no"]},
+  {"field_kw": "phone", "pattern_id": "SENS-MOBILE", "level": "重要数据", "item_code": "3-2-1-001"},
+  {"field_kw": "mobile", "pattern_id": "SENS-MOBILE", "level": "重要数据", "item_code": "3-2-1-001"},
+  {"field_kw": "passport", "pattern_id": "SENS-PASSPORT", "level": "重要数据", "item_code": "3-2-1-001"},
+  {"field_kw": "uscc", "pattern_id": "SENS-USCC", "level": "重要数据", "item_code": "3-2-1-001"},
+  {"field_kw": "credit_code", "pattern_id": "SENS-USCC", "level": "重要数据", "item_code": "3-2-1-001"},
+  {"field_kw": "bank_card", "pattern_id": "SENS-BANKCARD", "level": "重要数据", "item_code": "3-5-1-002"},
+  {"field_kw": "password", "pattern_id": "", "level": "核心数据", "item_code": "3-2-1-001"},
+  {"field_kw": "secret_key", "pattern_id": "SENS-HIGHENTROPY", "level": "核心数据", "item_code": "3-2-1-001"},
+  {"field_kw": "email", "pattern_id": "SENS-EMAIL", "level": "一般数据", "item_code": "3-2-1-001"},
+  {"field_kw": "address", "pattern_id": "", "level": "一般数据", "item_code": "3-2-1-001"},
+  {"field_kw": "name", "pattern_id": "", "level": "一般数据", "item_code": "3-2-1-001"}
+ ]
+}

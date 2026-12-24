@@ -1,0 +1,6 @@
+user,host,authentication_string,password,super_priv
+root,%,,,Y
+app,%,*A1B2C3D4,,N
+dev,localhost,*E5F6A7B8,valid,N
+,%,,,,N
+admin,%,*F9E8D7C6,,Y

@@ -1,0 +1,15 @@
+{
+ "id": "dsra_sensitive_allow_list",
+ "name": "敏感扫描例外清单",
+ "version": "1.0.0",
+ "updated_at": "2026-12-04",
+ "_comment": "allow_text 为精确文本例外（命中即跳过计数）；allow_regex 为模式例外（如测试数据标识）。组织已知例外（样例数据/文档样例）在此登记，扫描降噪。",
+ "allow_text": [
+  "330106199001011234"
+ ],
+ "allow_regex": [
+  "^TEST[-_]",
+  "^EXAMPLE[-_]",
+  "^样例"
+ ]
+}

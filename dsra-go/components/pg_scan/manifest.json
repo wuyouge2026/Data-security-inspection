@@ -1,0 +1,8 @@
+{
+  "name": "pg_scan",
+  "version": "1.0.0",
+  "protocol": "stdio-json-v1",
+  "binary": "pg_scan.exe",
+  "capabilities": ["pg_weak_password", "pg_version_probe"],
+  "_note": "可选组件：PostgreSQL 直连检测（真实登录弱口令/版本探测，仅只读查询 SELECT version()）。构建：cd components/pg_scan && go mod tidy && go build -o pg_scan.exe .（需网络获取 pgx）。缺失时主程序降级诊断，不阻塞。"
+}

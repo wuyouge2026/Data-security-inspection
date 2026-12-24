@@ -1,0 +1,20 @@
+# 构建产物
+build/bin/
+*.exe
+*.test
+*.out
+
+# 数据目录（运行时生成）
+data/
+temp/
+backups/
+
+# 发布产物（含交付 ZIP 与就地试跑产生的 data/，禁止入库）
+release/
+
+# 前端
+frontend/node_modules/
+frontend/dist/
+
+# 测试输出
+testdata/output/

@@ -1,0 +1,1753 @@
+// app.go —— 前端绑定面（开发方案 2.2：最小接口面）。
+//
+// 会话管理：Login 后 App.currentUser 保存当前用户，所有绑定方法
+// 从 a.currentUserID() 获取操作者（**不从前端传 userID**——Wails v2
+// 生产模式 int64 参数绑定静默失败，且客户端传凭据属安全反模式）。
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"dsra-go/core"
+	"dsra-go/aiassist"
+	"dsra-go/crypto"
+	"dsra-go/engines"
+	"dsra-go/engines/layera"
+	"dsra-go/engines/llm"
+	"dsra-go/engines/privacygraph"
+	"dsra-go/engines/compliance"
+	"dsra-go/engines/risksource"
+	"dsra-go/engines/layerb"
+	"dsra-go/execution"
+	"dsra-go/models"
+	"dsra-go/repositories"
+	"dsra-go/reportgen"
+	"dsra-go/services"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// svcMustChangeErr 透出服务层强制改密错误（避免 app 层直接依赖 services 私有语义重复）。
+func svcMustChangeErr() error { return services.ErrMustChangePassword }
+
+
+
+type App struct {
+	ctx        context.Context
+	svc        *services.Services
+	orch       *execution.Orchestrator
+	engines    *engines.Registry
+	rulesDirFn func() string
+	currentUser *models.User
+}
+
+func (a *App) SetServices(s *services.Services) { a.svc = s }
+func (a *App) Version() string                  { return Version }
+
+// currentUserID 获取当前操作者 ID（Login 后有效；未登录返回 0）。
+func (a *App) currentUserID() int64 {
+	if a.currentUser != nil {
+		return a.currentUser.ID
+	}
+	return 0
+}
+
+func (a *App) requireSvc() error {
+	if a.svc == nil {
+		return fmt.Errorf("服务未初始化")
+	}
+	return nil
+}
+
+// requireAdmin 管理区绑定方法角色门禁（审计修复 #5：前端 adminOnly 隐藏菜单
+// 不构成访问控制，后端须显式校验）。
+func (a *App) requireAdmin() error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	if a.currentUser == nil {
+		return fmt.Errorf("未登录")
+	}
+	if a.currentUser.Role != "admin" {
+		return fmt.Errorf("权限不足：该操作仅管理员可用")
+	}
+	return nil
+}
+
+// requireOperational 业务操作门禁：强制改密账户（must_change_password=1）
+// 不得执行评估业务操作（审计修复 #4 落地）。
+func (a *App) requireOperational() error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	if a.currentUser == nil {
+		return fmt.Errorf("未登录")
+	}
+	if a.currentUser.MustChangePassword {
+		return svcMustChangeErr()
+	}
+	return nil
+}
+
+func (a *App) DatabaseStatus() string {
+	if a.svc != nil {
+		var users, items int
+		_ = a.svc.DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&users)
+		_ = a.svc.DB.QueryRow("SELECT COUNT(*) FROM interview_items").Scan(&items)
+		return fmt.Sprintf("数据库 OK（WAL/单写者）：用户 %d，评估项 %d", users, items)
+	}
+	return "服务未初始化"
+}
+
+func (a *App) SetLayerBEmitter(fn func(event string, payload any)) {
+	if a.svc != nil {
+		a.svc.LayerB.SetEmitter(fn)
+	}
+}
+
+func (a *App) ListEngineSpecs(layer string) []engines.EngineSpec {
+	if a.engines == nil {
+		return nil
+	}
+	return a.engines.List(layer)
+}
+
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	if err := os.MkdirAll("data", 0o755); err != nil {
+		fmt.Fprintln(os.Stderr, "创建数据目录失败:", err)
+		return
+	}
+	dbPath := filepath.Join("data", "dsra-go.db")
+	db, err := core.MustOpen(dbPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "数据库打开失败:", err)
+		return
+	}
+	a.svc = services.New(db)
+	a.rulesDirFn = func() string {
+		if v := os.Getenv("DSRA_RULES_DIR"); v != "" {
+			return v
+		}
+		return "rules"
+	}
+	if err := a.svc.Bootstrap("data"); err != nil {
+		fmt.Fprintln(os.Stderr, "初始化失败:", err)
+	}
+	a.orch = execution.NewOrchestrator(2)
+	a.svc.LayerB.SetOrchestrator(a.orch)
+	a.svc.LayerB.SetRulesDirFn(a.rulesDirFn)
+	a.svc.LayerB.SetDBPath(filepath.Join("data", "dsra-go.db"))
+	a.svc.EvidenceImports.SetDBPath(filepath.Join("data", "dsra-go.db"))
+	a.svc.System.SetDBPath(filepath.Join("data", "dsra-go.db"))
+	a.SetLayerBEmitter(func(event string, payload any) {
+		runtime.EventsEmit(a.ctx, event, payload)
+	})
+	a.engines = engines.NewRegistry()
+	_ = a.engines.Register(&layera.TechCheckFileEngine{RulesDir: a.rulesDirFn()})
+	_ = a.engines.Register(&layera.SensitiveSampleEngine{RulesDir: a.rulesDirFn()})
+	_ = a.engines.Register(&layera.CertInspectEngine{})
+	_ = a.engines.Register(&layerb.DiscoveryEngine{})
+}
+
+// ---------------------------------------------------------------------------
+// 取证包（F：链式哈希 + AES .evi，对齐 Python evidence_package）
+// ---------------------------------------------------------------------------
+
+// ExportEvidencePackage 生成加密取证包（口令非空；meta 为项目/授权元信息）。
+func (a *App) ExportEvidencePackage(projectID int64, sources []crypto.EVISource,
+	outPath, password string, meta map[string]any) (string, error) {
+	if err := a.requireSvc(); err != nil {
+		return "", err
+	}
+	abs, err := crypto.BuildEVI(sources, outPath, password, meta)
+	if err != nil {
+		return "", err
+	}
+	a.svc.Audits.Log(a.currentUserID(), "取证包导出", "证据材料",
+		fmt.Sprintf("项目 %d 生成取证包 %s（%d 文件，AES-256-CBC + 链式哈希）",
+			projectID, filepath.Base(abs), len(sources)), "成功", "")
+	return abs, nil
+}
+
+// VerifyEvidencePackage 校验取证包（口令解密 + 逐文件哈希 + 链式哈希 + root_hash）。
+func (a *App) VerifyEvidencePackage(path, password string) (crypto.EVIVerifyResult, error) {
+	if err := a.requireSvc(); err != nil {
+		return crypto.EVIVerifyResult{}, err
+	}
+	return crypto.VerifyEVI(path, password), nil
+}
+
+// ---------------------------------------------------------------------------
+// 规则包全生命周期（E：sign/verify/install/rollback/keygen，对齐 Python rule_package）
+// ---------------------------------------------------------------------------
+
+// RulePackGenerateKeypair 生成 RSA 签名密钥对（PKCS#1 PEM）。
+func (a *App) RulePackGenerateKeypair(privPath, pubPath string, bits int) (map[string]string, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	kp, err := crypto.GenerateRuleKeypair(privPath, pubPath, bits)
+	if err != nil {
+		return nil, err
+	}
+	a.svc.Audits.Log(a.currentUserID(), "规则包密钥", "规则包",
+		fmt.Sprintf("生成签名密钥对（RSA-%d）：%s", bits, pubPath), "成功", "")
+	return kp, nil
+}
+
+// RulePackBuild 签名打包 rules 文件。
+func (a *App) RulePackBuild(name, version string, files []string, outZip,
+	privPath, pubPath string, includePublic bool) (string, error) {
+	if err := a.requireAdmin(); err != nil {
+		return "", err
+	}
+	abs, err := crypto.BuildRulePackage(name, version, files, outZip, privPath, pubPath, includePublic, "")
+	if err != nil {
+		return "", err
+	}
+	a.svc.Audits.Log(a.currentUserID(), "规则包打包", "规则包",
+		fmt.Sprintf("签名打包 %s（%d 文件）", filepath.Base(abs), len(files)), "成功", "")
+	return abs, nil
+}
+
+// RulePackVerify 验签 + 逐文件哈希校验（keyPath 为空时用 包内公钥/信任锚）。
+func (a *App) RulePackVerify(zipPath, keyPath, rulesDir string) (crypto.RuleVerifyResult, error) {
+	if err := a.requireSvc(); err != nil {
+		return crypto.RuleVerifyResult{}, err
+	}
+	if rulesDir == "" {
+		rulesDir = a.rulesDirFn()
+	}
+	return crypto.VerifyRulePackage(zipPath, keyPath, filepath.Join(rulesDir, crypto.RuleTrustAnchor)), nil
+}
+
+// RulePackInstall 验签安装到 rules 目录（备份被覆盖文件）。
+func (a *App) RulePackInstall(zipPath, rulesDir, keyPath string) (map[string]any, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	if rulesDir == "" {
+		rulesDir = a.rulesDirFn()
+	}
+	report, err := crypto.InstallRulePackage(zipPath, rulesDir, keyPath)
+	if err != nil {
+		return nil, err
+	}
+	a.svc.Audits.Log(a.currentUserID(), "规则包安装", "规则包",
+		fmt.Sprintf("安装 %s（版本 %v，备份 %v）",
+			report["name"], report["version"], report["backup_dir"]), "成功", "")
+	return report, nil
+}
+
+// RulePackRollback 回滚到安装前状态。
+func (a *App) RulePackRollback(rulesDir string) (map[string]any, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	if rulesDir == "" {
+		rulesDir = a.rulesDirFn()
+	}
+	report, err := crypto.RollbackRulePackage(rulesDir)
+	if err != nil {
+		return nil, err
+	}
+	a.svc.Audits.Log(a.currentUserID(), "规则包回滚", "规则包",
+		fmt.Sprintf("恢复 %v / 删除 %v", report["restored"], report["removed"]), "成功", "")
+	return report, nil
+}
+
+// RulePackStatus 规则包安装状态。
+func (a *App) RulePackStatus(rulesDir string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	if rulesDir == "" {
+		rulesDir = a.rulesDirFn()
+	}
+	return crypto.RulePackageStatus(rulesDir), nil
+}
+
+// ---------------------------------------------------------------------------
+// 交付包（N4：manifest SHA-256 + 可口令 bundle.zip，对齐 Python tool_orchestrator）
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// GeoIP 导入 / 策略模板 / 批量编排 / NVD 在线同步 / 实时抓包
+// ---------------------------------------------------------------------------
+
+// ImportGeoipCSV 导入 GeoIP 区域表（模式 a：三列 CSV；模式 b：GeoLite2 blocks+locations）。
+func (a *App) ImportGeoipCSV(blocksPath, regionsPath, outPath, ip string) (int, error) {
+	if err := a.requireAdmin(); err != nil {
+		return 0, err
+	}
+	return a.svc.Geoip.ImportCSV(a.currentUserID(), blocksPath, regionsPath, outPath, ip)
+}
+
+// GetToolPolicy 读取深度核查策略模板。
+func (a *App) GetToolPolicy() map[string]any {
+	if err := a.requireSvc(); err != nil {
+		return nil
+	}
+	policy := a.svc.Policy.Get()
+	return map[string]any{
+		"probe_level_cap": policy.ProbeLevelCap,
+		"threat_rule_excludes": policy.ThreatRuleExcludes,
+	}
+}
+
+// SaveToolPolicy 保存策略模板（写审计）。
+func (a *App) SaveToolPolicy(probeLevelCap string, threatRuleExcludes []string, ip string) error {
+	if err := a.requireAdmin(); err != nil {
+		return err
+	}
+	return a.svc.Policy.Save(a.currentUserID(), services.ToolPolicy{
+		ProbeLevelCap: probeLevelCap, ThreatRuleExcludes: threatRuleExcludes,
+	}, ip)
+}
+
+// RunBatchTasks 执行批量任务单（tool_task JSON；授权门禁 + 并发 + 证据草批）。
+func (a *App) RunBatchTasks(projectID int64, taskPath, ip string) (*services.BatchReport, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.Batch.RunTaskFile(a.currentUserID(), projectID, taskPath, ip)
+}
+
+// SyncNVDOnline 在线同步 NVD（按组件 CPE 定向；需网络，限速 6.5s/请求）。
+func (a *App) SyncNVDOnline(products []services.NVDSyncProduct, ip string) (*services.NVDSyncReport, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.NVD.SyncOnline(a.currentUserID(), products, ip)
+}
+
+// CheckCaptureTool 探测实时抓包工具（tcpdump/dumpcap/tshark）。
+func (a *App) CheckCaptureTool() services.CaptureToolInfo {
+	if a.svc == nil {
+		return services.CaptureToolInfo{}
+	}
+	return a.svc.Capture.CheckTool()
+}
+
+// CaptureLive 实时抓包（委托外部工具；产物 pcap 可衔接离线解析；须授权凭证）。
+func (a *App) CaptureLive(projectID int64, iface string, seconds int, outPath, scopeRef, ip string, analyze bool) (map[string]any, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.Capture.CaptureLive(a.currentUserID(), projectID, iface, seconds, outPath, scopeRef, ip, analyze)
+}
+
+// ---------------------------------------------------------------------------
+// 基础信息 / 调研问卷 / 数据资产台账（1:1 对齐 Python basic_info_widget / interview_widget）
+// ---------------------------------------------------------------------------
+
+// UpdateProjectBasicInfo 更新评估主体信息（16 字段全量，对齐 basic_info_widget 表单）。
+func (a *App) UpdateProjectBasicInfo(p *models.Project, ip string) error {
+	if err := a.requireOperational(); err != nil {
+		return err
+	}
+	if p.ID == 0 || strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.Organization) == "" {
+		return fmt.Errorf("项目 ID/名称/单位名称为必填项")
+	}
+	if err := a.svc.Projects.UpdateBasicInfo(a.currentUserID(), p, ip); err != nil {
+		return err
+	}
+	return nil
+}
+
+// GetSurveyData 调研问卷聚合读取（业务系统/分类分级/处理活动/措施/事件 五类）。
+func (a *App) GetSurveyData(projectID int64) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	// 项目存在性校验 + 聚合读取
+	if _, err := a.svc.Projects.Get(projectID); err != nil {
+		return nil, fmt.Errorf("项目不存在: %w", err)
+	}
+	return a.svc.Surveys.GetAll(projectID)
+}
+
+// SaveSurveyRecord 保存调研问卷记录（kind: business_system|data_classification|data_activity|security_measure|security_incident）。
+func (a *App) SaveSurveyRecord(projectID int64, kind string, record map[string]any, ip string) (int64, error) {
+	if err := a.requireOperational(); err != nil {
+		return 0, err
+	}
+	id, err := a.svc.Surveys.SaveRecord(a.currentUserID(), projectID, kind, record, ip)
+	return id, err
+}
+
+// DeleteSurveyRecord 删除调研问卷记录。
+func (a *App) DeleteSurveyRecord(projectID int64, kind string, id int64, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Surveys.DeleteRecord(a.currentUserID(), projectID, kind, id, ip)
+}
+
+// ListAssetRows 数据资产台账读取（kind: structured/unstructured/business_mapping/assignment/processing_scene/flow/security_measures）。
+func (a *App) ListAssetRows(projectID int64, kind string) ([]map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Assets.ListRows(projectID, kind)
+}
+
+// SaveAssetRow 保存数据资产台账行。
+func (a *App) SaveAssetRow(projectID int64, kind string, row map[string]any, ip string) (int64, error) {
+	if err := a.requireOperational(); err != nil {
+		return 0, err
+	}
+	return a.svc.Assets.SaveRow(a.currentUserID(), projectID, kind, row, ip)
+}
+
+// DeleteAssetRow 删除数据资产台账行。
+func (a *App) DeleteAssetRow(projectID int64, kind string, id int64, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Assets.DeleteRow(a.currentUserID(), projectID, kind, id, ip)
+}
+
+// ExportAssetCSV 导出数据资产台账 CSV（7 段，Excel 可直接打开）。
+func (a *App) ExportAssetCSV(projectID int64, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Assets.ExportCSV(a.currentUserID(), projectID, outPath, ip)
+}
+
+// ExportAllInterviewWorksheet 全量判定填写表导出（四大项统一导出填写，用户需求项）。
+func (a *App) ExportAllInterviewWorksheet(projectID int64, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Interviews.ExportAllWorksheet(a.currentUserID(), projectID, outPath, ip)
+}
+
+// ListManualRuleSets 可用于现场核查的规则集列表。
+func (a *App) ListManualRuleSets() ([]services.ManualRuleSetMeta, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.TechChecks.ListManualRuleSets()
+}
+
+// GenerateManualChecklist 由规则集生成现场核查清单（客户现场逐项核对，无需交原始文件）。
+func (a *App) GenerateManualChecklist(projectID int64, fileName, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.TechChecks.GenerateManualChecklist(a.currentUserID(), projectID, fileName, ip)
+}
+
+// GetManualChecklist 读取现场核查清单（findings 透传）。
+func (a *App) GetManualChecklist(resultID int64) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.TechChecks.GetManualChecklist(resultID)
+}
+
+// SaveManualChecklist 保存现场核查填写结果（verdict 回写 findings）。
+func (a *App) SaveManualChecklist(resultID int64, itemsJSON, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.TechChecks.SaveManualChecklist(a.currentUserID(), resultID, itemsJSON, ip)
+}
+
+// ExportEnterpriseOutlineXlsx 企业层面访谈提纲（xlsx + 判定下拉 + 判定默认空白，用户需求项）。
+func (a *App) ExportEnterpriseOutlineXlsx(projectID int64, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Interviews.ExportEnterpriseOutlineXlsx(a.currentUserID(), projectID, outPath, ip)
+}
+
+// ExportSystemChecklistXlsx 系统层面核查清单（xlsx + 判定下拉 + 判定默认空白，用户需求项）。
+func (a *App) ExportSystemChecklistXlsx(projectID int64, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Interviews.ExportSystemChecklistXlsx(a.currentUserID(), projectID, outPath, ip)
+}
+
+// ExportEnterpriseOutline 企业层面访谈提纲（用户需求项②）。
+func (a *App) ExportEnterpriseOutline(projectID int64, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Interviews.ExportEnterpriseOutline(a.currentUserID(), projectID, outPath, ip)
+}
+
+// ExportSystemChecklist 系统层面核查清单（用户需求项②）。
+func (a *App) ExportSystemChecklist(projectID int64, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Interviews.ExportSystemChecklist(a.currentUserID(), projectID, outPath, ip)
+}
+
+// ImportInterviewWorksheet 全量判定填写表导入（判定结果随导入生效，用户需求项）。
+func (a *App) ImportInterviewWorksheet(projectID int64, filePath, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	imported, skipped, warnings, err := a.svc.Interviews.ImportWorksheet(a.currentUserID(), projectID, filePath, ip)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"imported": imported, "skipped": skipped, "warnings": warnings,
+	}, nil
+}
+
+// ExportInterviewWorksheet 导出评估底稿（访谈结果 CSV，对齐 Python 导出评估底稿）。
+func (a *App) ExportInterviewWorksheet(projectID int64, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Interviews.ExportWorksheet(a.currentUserID(), projectID, outPath, ip)
+}
+
+// GenerateRisksFromInterview 从调研访谈结果批量生成风险（不符合/部分符合，去重入库）。
+func (a *App) GenerateRisksFromInterview(projectID int64, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	inserted, skipped, err := a.svc.Risks.GenerateFromInterview(a.currentUserID(), projectID, ip)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"inserted": inserted, "skipped": skipped}, nil
+}
+
+// GenerateRisksFromAllSources 三源统一风险生成（管理访谈/文档查验/安全核查）。
+func (a *App) GenerateRisksFromAllSources(projectID int64, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.GenerateFromAllSources(a.currentUserID(), projectID, ip)
+}
+
+// VerifyAuditChain 操作日志哈希链全链校验（O15）。
+func (a *App) VerifyAuditChain() (*repositories.AuditChainVerifyResult, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Audits.VerifyChain()
+}
+
+// GenerateReportExcel 导出 Excel 报告（多工作表数据底稿）。
+func (a *App) GenerateReportExcel(projectID int64, outDir, ip string) (string, error) {
+	if err := a.requireSvc(); err != nil {
+		return "", err
+	}
+	return a.svc.Reports.GenerateExcel(a.currentUserID(), projectID, outDir, ip)
+}
+
+// BatchAnalyzeRisks 批量分析：对项目已有分析记录按现值重算（钳制语义与逐条一致）。
+func (a *App) BatchAnalyzeRisks(projectID int64, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.BatchAnalyze(a.currentUserID(), projectID, ip)
+}
+
+// ---------------------------------------------------------------------------
+// 差距闭环方案 WP2~WP10 绑定面
+// ---------------------------------------------------------------------------
+
+// ListClassificationTemplates 分类分级模板库（WP2 AC-005）。
+func (a *App) ListClassificationTemplates() ([]*layera.ClassTemplate, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Classify.ListTemplates()
+}
+
+// ListClassificationDrafts 分类分级台账列表（评估主流程第 2 步页面）。
+func (a *App) ListClassificationDrafts(projectID int64) ([]map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Classify.ListClassificationDrafts(projectID)
+}
+
+// DeleteClassificationDraft 删除未确认草稿。
+func (a *App) DeleteClassificationDraft(projectID, id int64, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Classify.DeleteClassificationDraft(a.currentUserID(), projectID, id, ip)
+}
+
+// SaveClassificationDraftRec 智能推荐定级并落草稿（返回推荐明细）。
+func (a *App) SaveClassificationDraftRec(projectID int64, templateID, dataName, dataCategory string, ip string) (*services.ClassifyDraftResult, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Classify.SaveClassificationDraftWithRec(a.currentUserID(), projectID, templateID, dataName, dataCategory, map[string]int{}, ip)
+}
+
+// RecommendClassification 单字段推荐（WP2 AC-006）。
+func (a *App) RecommendClassification(templateID, fieldName string, sampleHits map[string]int) (*layera.ClassRecommend, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Classify.RecommendForField(templateID, fieldName, sampleHits)
+}
+
+// SaveClassificationDraft 分类分级草稿落库（WP2 AC-007）。
+func (a *App) SaveClassificationDraft(projectID int64, templateID, dataName, dataCategory string, sampleHits map[string]int, ip string) (int64, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Classify.SaveClassificationDraft(a.currentUserID(), projectID, templateID, dataName, dataCategory, sampleHits, ip)
+}
+
+// ConfirmClassification 分类草稿确认（WP2 AC-007）。
+func (a *App) ConfirmClassification(projectID, id int64, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Classify.ConfirmClassification(a.currentUserID(), projectID, id, ip)
+}
+
+// ClassificationConsistencyCheck 访谈/台账一致性校验（WP2 AC-008）。
+func (a *App) ClassificationConsistencyCheck(projectID int64) ([]layera.ConsistencyFinding, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Classify.ConsistencyCheck(projectID)
+}
+
+// ListBannerFingerprints HTTP 横幅指纹清单（WP3 AC-009）。
+func (a *App) ListBannerFingerprints() ([]layerb.BannerFingerprint, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return layerb.ListBannerFingerprints(a.rulesDirFn())
+}
+
+// NVDToDrafts NVD/KEV → 风险草稿（WP3 AC-010）。
+func (a *App) NVDToDrafts(projectID int64, ip string) (int, error) {
+	if err := a.requireAdmin(); err != nil {
+		return 0, err
+	}
+	return a.svc.NVD.NVDToDrafts(a.currentUserID(), projectID, ip)
+}
+
+// GenerateAssessmentPlan 生成评估方案 Word（WP4 AC-012/013）。
+func (a *App) GenerateAssessmentPlan(projectID int64, outPath, ip string) (string, error) {
+	if err := a.requireSvc(); err != nil {
+		return "", err
+	}
+	return a.svc.Plan.GeneratePlan(a.currentUserID(), projectID, outPath, ip)
+}
+
+// SuggestRiskSources 风险源推荐（WP5 AC-015）。
+func (a *App) SuggestRiskSources(assetType, activity string, keywords []string) ([]risksource.ScoredEntry, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.RiskSource.Suggest(assetType, activity, keywords)
+}
+
+// GenerateRiskFromSource 风险源条目 → 风险草稿（WP5，risk_source 引用知识库 id）。
+func (a *App) GenerateRiskFromSource(projectID int64, sourceID, ip string) (int64, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.RiskSource.GenerateFromSuggestion(a.currentUserID(), projectID, sourceID, ip)
+}
+
+// LoadQuestionBank 项目题库加载（WP6 AC-016）。
+func (a *App) LoadQuestionBank(projectID int64) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	stdID, items, err := a.svc.Interviews.LoadQuestionBank(projectID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"std_id": stdID, "items": items}, nil
+}
+
+// ImportQuestionBank 题库包导入（WP6 AC-017，校验失败不落库）。
+func (a *App) ImportQuestionBank(path, ip string) (map[string]any, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	meta, errs, err := a.svc.Interviews.ImportQuestionBank(a.currentUserID(), path, ip)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"meta": meta, "errors": errs}, nil
+}
+
+// ListDueReassessmentPlans 到期复评计划（WP7 AC-018 惰性计算）。
+func (a *App) ListDueReassessmentPlans(today string) ([]repositories.ReassessmentPlan, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Reassess.DuePlans(today)
+}
+
+// CreateReassessmentPlan 创建复评计划（WP7）。
+func (a *App) CreateReassessmentPlan(projectID int64, plannedDate, scopeNote, ip string) (int64, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Reassess.CreateReassessmentPlan(a.currentUserID(), projectID, plannedDate, scopeNote, ip)
+}
+
+// RecomputeRisks 整改完成自动复算（WP7 AC-019）。
+func (a *App) RecomputeRisks(projectID int64, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Reassess.RecomputeAndSnapshot(a.currentUserID(), projectID, ip)
+}
+
+// ArchiveEvidence 整改证据归档 DSRA-EVI1（WP7 AC-020）。
+func (a *App) ArchiveEvidence(projectID int64, sources []crypto.EVISource, outPath, password, ip string) (string, error) {
+	if err := a.requireSvc(); err != nil {
+		return "", err
+	}
+	return a.svc.Reassess.ArchiveEvidence(a.currentUserID(), projectID, sources, outPath, password, ip)
+}
+
+// ListReportTypes 四类型报告注册（WP8 AC-021）。
+func (a *App) ListReportTypes() []reportgen.ReportTypeMeta {
+	return reportgen.ReportTypes
+}
+
+// GenerateTypedReport 专项报告生成（WP8 AC-021）。
+func (a *App) GenerateTypedReport(projectID int64, typ, outPath, ip string) (string, error) {
+	if err := a.requireSvc(); err != nil {
+		return "", err
+	}
+	return a.svc.ReportTypeSvc.GenerateTypedReport(a.currentUserID(), projectID, typ, outPath, ip)
+}
+
+// SuggestFieldLabels AI 字段打标（WP10 AC-025/027）。
+func (a *App) SuggestFieldLabels(fieldNames []string, sampleHits map[string]int) aiassist.AIResult {
+	if a.svc == nil {
+		return aiassist.AIResult{}
+	}
+	return a.svc.AI.SuggestFieldLabels(fieldNames, sampleHits)
+}
+
+// AIConsistencyReport AI 一致性矛盾检测（WP10 AC-025/027）。
+func (a *App) AIConsistencyReport(interviews []aiassist.InterviewRowForAI, findings []aiassist.TechFindingForAI) aiassist.AIResult {
+	if a.svc == nil {
+		return aiassist.AIResult{}
+	}
+	return a.svc.AI.ConsistencyReport(interviews, findings)
+}
+
+// AISuggestDisposal AI 处置建议（WP10）。
+func (a *App) AISuggestDisposal(riskDescription string) aiassist.AIResult {
+	if a.svc == nil {
+		return aiassist.AIResult{}
+	}
+	return a.svc.AI.SuggestDisposal(riskDescription)
+}
+
+// AISummarizeReport AI 报告摘要（WP10）。
+func (a *App) AISummarizeReport(sectionTexts []string, topN int) aiassist.AIResult {
+	if a.svc == nil {
+		return aiassist.AIResult{}
+	}
+	return a.svc.AI.SummarizeReport(sectionTexts, topN)
+}
+
+// ---------------------------------------------------------------------------
+// 第七轮差距修复绑定面：调度器 / 枚举 / 资产评分 / 合规映射
+// ---------------------------------------------------------------------------
+
+// CreateScheduledJob 新建发现任务调度（主动类须 scope_ref）。
+func (a *App) CreateScheduledJob(projectID int64, name, kind, target string, intervalHrs int, scopeRef, ip string) (int64, error) {
+	if err := a.requireAdmin(); err != nil {
+		return 0, err
+	}
+	return a.svc.Sched.Create(a.currentUserID(), projectID, name, kind, target, intervalHrs, scopeRef, ip)
+}
+
+// ListScheduledJobs 调度任务清单。
+func (a *App) ListScheduledJobs(projectID int64) ([]repositories.ScheduledJob, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.Sched.List(projectID)
+}
+
+// RunDueScheduledJobs 到期任务串行执行（惰性：仪表盘/启动时调用）。
+func (a *App) RunDueScheduledJobs(ip string) ([]map[string]any, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.Sched.RunDueJobs(a.currentUserID(), ip)
+}
+
+// SetScheduledJobEnabled 调度任务启停。
+func (a *App) SetScheduledJobEnabled(id int64, enabled bool, ip string) error {
+	if err := a.requireAdmin(); err != nil {
+		return err
+	}
+	return a.svc.Sched.SetEnabled(a.currentUserID(), id, enabled, ip)
+}
+
+// DeleteScheduledJob 删除调度任务。
+func (a *App) DeleteScheduledJob(id int64, ip string) error {
+	if err := a.requireAdmin(); err != nil {
+		return err
+	}
+	return a.svc.Sched.Delete(a.currentUserID(), id, ip)
+}
+
+// EnumerateDataSource 数据源自动枚举并转资产台账草稿（WP-第七轮 D-2）。
+func (a *App) EnumerateDataSource(projectID int64, req services.EnumerationRequest, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Enum.EnumerateAndDraft(a.currentUserID(), projectID, req, ip)
+}
+
+// GetAssetRiskScores 资产级风险聚合评分（WP-第七轮 C-6）。
+func (a *App) GetAssetRiskScores(projectID int64, ip string) ([]services.AssetRiskScore, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.AssetScore.GetAssetRiskScores(a.currentUserID(), projectID, ip)
+}
+
+// ListComplianceStandards 合规标准清单（WP-第七轮 C-7）。
+func (a *App) ListComplianceStandards() ([]compliance.Standard, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	m, err := a.svc.Compliance.Load()
+	if err != nil {
+		return nil, err
+	}
+	return m.Standards, nil
+}
+
+// GetComplianceReport 合规映射视图（等保 2.0/DSMM/密码应用/数安法/个保法）。
+func (a *App) GetComplianceReport(projectID int64, ip string) ([]compliance.ComplianceReportRow, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Compliance.Report(a.currentUserID(), projectID, ip)
+}
+
+// MapItemCompliance 单评估项合规映射。
+func (a *App) MapItemCompliance(itemCode string) (*compliance.ComplianceHit, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	hit, _, err := a.svc.Compliance.MapForItem(itemCode)
+	return hit, err
+}
+
+// BuildPrivacyGraph 权限图谱构建（WP-第七轮 C-9：who has access to what）。
+func (a *App) BuildPrivacyGraph(projectID int64, grants []privacygraph.GrantEntry, ip string) (*privacygraph.PrivilegeGraph, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.PrivGraph.Build(a.currentUserID(), projectID, grants, ip)
+}
+
+// GetTrend 跨评估趋势曲线（WP-第七轮 C-8；months 窗口 1-24）。
+func (a *App) GetTrend(projectID int64, months int, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	rep, err := a.svc.Trend.GetTrendViaRepo(projectID, months)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"window_months": rep.WindowMonths, "points": rep.Points}, nil
+}
+
+// NLPStatus ML/NER sidecar 状态（INV-1 降级口径透明化）。
+func (a *App) NLPStatus() map[string]any {
+	dir := layera.NLPDefaultModelDir()
+	return map[string]any{
+		"model_dir": dir, "model_exists": dir != "",
+		"enabled": dir != "",
+		"note": "RoBERTa-wwm-ext 语义检测；sidecar 不可用时自动降级为纯规则（INV-1）",
+	}
+}
+
+// ExportSurveyTemplate 导出台账空白填写模板（survey 五类 / asset 七类）。
+func (a *App) ExportSurveyTemplate(projectID int64, kind, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Surveys.ExportSurveyTemplate(a.currentUserID(), projectID, kind, outPath, ip)
+}
+
+// ExportSurveyData 导出台账数据 CSV（survey 五类）。
+func (a *App) ExportSurveyData(projectID int64, kind, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Surveys.ExportSurveyData(a.currentUserID(), projectID, kind, outPath, ip)
+}
+
+// ImportSurveyCSV 导入台账 CSV（survey 五类；逐行校验，失败行明细返回）。
+func (a *App) ImportSurveyCSV(projectID int64, kind, filePath, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	okCount, failLines, err := a.svc.Surveys.ImportCSV(a.currentUserID(), projectID, kind, filePath, ip)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": okCount, "fail_lines": failLines}, nil
+}
+
+// ExportAssetTemplate 导出资产台账空白模板（asset 七类）。
+func (a *App) ExportAssetTemplate(projectID int64, kind, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Assets.ExportAssetTemplate(a.currentUserID(), projectID, kind, outPath, ip)
+}
+
+// ExportAssetKindData 导出单类资产台账数据 CSV。
+func (a *App) ExportAssetKindData(projectID int64, kind, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Assets.ExportKindData(a.currentUserID(), projectID, kind, outPath, ip)
+}
+
+// ImportAssetCSV 导入资产台账 CSV（asset 七类）。
+func (a *App) ImportAssetCSV(projectID int64, kind, filePath, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	okCount, failLines, err := a.svc.Assets.ImportAssetCSV(a.currentUserID(), projectID, kind, filePath, ip)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"ok": okCount, "fail_lines": failLines}, nil
+}
+
+// GetDashboardStats 仪表盘统计（风险分布/访谈进度/待复核数）。
+func (a *App) GetDashboardStats() (*repositories.DashboardStats, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Stats.Dashboard()
+}
+
+// GetReportPreview 报告预览（装配数据 + 章节编辑 + 数据流图）。
+func (a *App) GetReportPreview(projectID int64) (*services.ReportData, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Reports.Preview(projectID)
+}
+
+// SaveReportEdit 保存报告章节补充说明（渲染并入第 9 章）。
+func (a *App) SaveReportEdit(projectID int64, chapter, content, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Reports.SaveEdit(a.currentUserID(), projectID, chapter, content, ip)
+}
+
+// GetFlowDiagram 读取数据流图（无图返回 nil）。
+func (a *App) GetFlowDiagram(projectID int64) (*repositories.FlowDiagram, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Reports.GetFlowDiagram(projectID)
+}
+
+// SaveFlowDiagram 保存数据流图画布（报告 3.4 节呈现）。
+func (a *App) SaveFlowDiagram(projectID int64, title, nodesJSON, edgesJSON, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Reports.SaveFlowDiagram(a.currentUserID(), projectID, title, nodesJSON, edgesJSON, ip)
+}
+
+// ExportCommMatrix 导出通信矩阵 CSV（网络服务段 + 数据资产段）。
+func (a *App) ExportCommMatrix(projectID int64, outPath, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.Matrix.ExportCommMatrix(a.currentUserID(), projectID, outPath, ip)
+}
+
+// ExportSnapshotDiff 两次证据导入的基线对比 CSV。
+func (a *App) ExportSnapshotDiff(projectID, importA, importB int64, outPath, ip string) (string, error) {
+	if err := a.requireSvc(); err != nil {
+		return "", err
+	}
+	return a.svc.Matrix.ExportSnapshotDiff(a.currentUserID(), projectID, importA, importB, outPath, ip)
+}
+
+// ListDepthEngines 深度工具链引擎能力清单。
+func (a *App) ListDepthEngines() []services.DepthEngineSpec {
+	return a.svc.Depth.ListEngines()
+}
+
+// RunDepthEngine 执行深度工具链引擎（结果入证据草批，须人工复核）。
+func (a *App) RunDepthEngine(projectID int64, engineID, filePath, ip string) (map[string]any, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	importID, count, err := a.svc.Depth.Run(a.currentUserID(), projectID, engineID, filePath, ip)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"evidence_import_id": importID, "findings": count}, nil
+}
+
+// ImportKEVFile 导入 CISA KEV 离线 JSON（在野利用标注）。
+func (a *App) ImportKEVFile(path, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.NVD.ImportKEVFile(a.currentUserID(), path, ip)
+}
+
+// ImportCNVDFile 导入 CNVD/CNNVD 兼容文件（JSON/CSV）。
+func (a *App) ImportCNVDFile(path, ip string) (int, error) {
+	if err := a.requireAdmin(); err != nil {
+		return 0, err
+	}
+	return a.svc.NVD.ImportCNVDFile(a.currentUserID(), path, ip)
+}
+
+// ListNVDEntries 关键字检索漏洞库（编号/描述词）。
+func (a *App) ListNVDEntries(keyword string, limit int) ([]repositories.NVDKeywordHit, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.NVD.ListByKeyword(keyword, limit)
+}
+
+// ExportDeliveryBundle 生成交付包：results/ + manifest.json + bundle.zip（口令可空）。
+func (a *App) ExportDeliveryBundle(projectID int64, sources []services.BundleSource,
+	outDir, password, ip string) (*services.BundleReport, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.Bundle.ExportBundle(a.currentUserID(), projectID, sources, outDir, password, ip)
+}
+
+func (a *App) destroy() {
+	if a.svc != nil {
+		_ = a.svc.DB.Close()
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 认证
+// ---------------------------------------------------------------------------
+
+type LoginResult struct {
+	User *models.User `json:"user"`
+	// MustChangePassword 冗余透出（前端登录后立即引导强制改密弹窗）。
+	MustChangePassword bool `json:"must_change_password"`
+}
+
+func (a *App) Login(username, password, ip string) (*LoginResult, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	u, err := a.svc.Auth.Login(username, password, ip)
+	if err != nil {
+		return nil, err
+	}
+	a.currentUser = u
+	return &LoginResult{User: u, MustChangePassword: u.MustChangePassword}, nil
+}
+
+func (a *App) ChangePassword(oldPassword, newPassword, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	if err := a.svc.Auth.ChangePassword(a.currentUserID(), oldPassword, newPassword, ip); err != nil {
+		return err
+	}
+	// 改密成功：刷新会话内用户状态（解除业务功能拦截）
+	if a.currentUser != nil {
+		if u, gerr := a.svc.Auth.GetUserByID(a.currentUser.ID); gerr == nil {
+			a.currentUser = u
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------------------
+// 项目
+// ---------------------------------------------------------------------------
+
+// CreateProject 创建评估项目。
+func (a *App) CreateProject(name, organization, ip string) (int64, error) {
+	if err := a.requireOperational(); err != nil {
+		return 0, err
+	}
+	if name == "" || organization == "" {
+		return 0, fmt.Errorf("项目名称与单位名称为必填项")
+	}
+	return a.svc.Projects.Create(a.currentUserID(), name, organization, ip)
+}
+
+func (a *App) ListProjects() ([]*models.Project, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Projects.List()
+}
+
+func (a *App) GetProject(id int64) (*models.Project, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Projects.Get(id)
+}
+
+func (a *App) DeleteProject(id int64, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Projects.SoftDelete(a.currentUserID(), id, ip)
+}
+
+func (a *App) AddTeamMember(m models.AssessmentTeamMember, ip string) (int64, error) {
+	if err := a.requireOperational(); err != nil {
+		return 0, err
+	}
+	return a.svc.Projects.AddTeamMember(a.currentUserID(), &m, ip)
+}
+
+func (a *App) ListTeamMembers(projectID int64) ([]*models.AssessmentTeamMember, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Projects.ListTeamMembers(projectID)
+}
+
+func (a *App) RemoveTeamMember(projectID, memberID int64, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Projects.RemoveTeamMember(a.currentUserID(), projectID, memberID, ip)
+}
+
+// ---------------------------------------------------------------------------
+// 调研访谈
+// ---------------------------------------------------------------------------
+
+func (a *App) ListInterviewItems(majorCategory string) ([]*models.InterviewItem, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Interviews.LoadItems(majorCategory)
+}
+
+func (a *App) GetInterviewResults(projectID int64) ([]*models.InterviewResult, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Interviews.GetResults(projectID)
+}
+
+func (a *App) SaveInterviewResults(projectID int64, resultsJSON, ip string) error {
+	if err := a.requireOperational(); err != nil {
+		return err
+	}
+	var results []models.InterviewResult
+	if err := json.Unmarshal([]byte(resultsJSON), &results); err != nil {
+		return fmt.Errorf("结果数据格式错误: %w", err)
+	}
+	return a.svc.Interviews.SaveResults(a.currentUserID(), projectID, results, ip)
+}
+
+func (a *App) AddEvidence(projectID, resultID int64, srcPath, ip string) (*models.EvidenceMaterial, error) {
+	if err := a.requireOperational(); err != nil {
+		return nil, err
+	}
+	return a.svc.Evidence.AddEvidence(a.currentUserID(), projectID, resultID, srcPath, ip)
+}
+
+func (a *App) ListEvidence(resultID int64) ([]*models.EvidenceMaterial, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Evidence.ListByResult(resultID)
+}
+
+// ---------------------------------------------------------------------------
+// 风险
+// ---------------------------------------------------------------------------
+
+func (a *App) IdentifyRisk(risk models.Risk, ip string) (int64, error) {
+	if err := a.requireOperational(); err != nil {
+		return 0, err
+	}
+	risk.CreatedBy = a.currentUserID()
+	return a.svc.Risks.Identify(a.currentUserID(), &risk, ip)
+}
+
+func (a *App) ListRisks(projectID int64, dimension string) ([]*models.Risk, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.List(projectID, dimension)
+}
+
+type AnalyzeOutcome = services.AnalysisOutcome
+
+func (a *App) AnalyzeRisk(riskID int64, hazard, likelihood int, ip string) (*AnalyzeOutcome, error) {
+	if err := a.requireOperational(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.Analyze(a.currentUserID(), riskID, hazard, likelihood, ip)
+}
+
+// AnalyzeRisksBatch 批量评定（用户需求项：选大类 → 该大类每条风险同时评定）。
+func (a *App) AnalyzeRisksBatch(riskIDs []int64, hazard, likelihood int, ip string) ([]*AnalyzeOutcome, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.AnalyzeBatch(a.currentUserID(), riskIDs, hazard, likelihood, ip)
+}
+
+// AnalyzeRisksSmart 智能评定（逐条 NLP/规则判定危害与可能性，草稿待复核）。
+func (a *App) AnalyzeRisksSmart(riskIDs []int64, ip string) ([]*services.SmartOutcome, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.AnalyzeBatchSmart(a.currentUserID(), riskIDs, ip)
+}
+
+// GenerateDisposalSuggestion AI 处置建议生成（LLM/风险源模板，返回文本待确认）。
+func (a *App) GenerateDisposalSuggestion(riskID int64, ip string) (*services.DisposalAdvice, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.GenerateDisposalSuggestion(a.currentUserID(), riskID, ip)
+}
+
+// RewriteRiskDescriptions AI 风险描述规范化对照（不改库）。
+func (a *App) RewriteRiskDescriptions(riskIDs []int64, ip string) ([]*services.RewriteItem, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.RewriteRiskDescriptions(a.currentUserID(), riskIDs, ip)
+}
+
+// ApplyRiskRewrite 应用单条改写（评估员勾选确认）。
+func (a *App) ApplyRiskRewrite(riskID int64, newText, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Risks.ApplyRiskRewrite(a.currentUserID(), riskID, newText, ip)
+}
+
+// GenerateRiskNarrative L3：风险分析章叙述生成（返回文本待评估员确认写入章节）。
+func (a *App) GenerateRiskNarrative(projectID int64, ip string) (*services.ReportAIText, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.GenerateRiskNarrative(a.currentUserID(), projectID, ip)
+}
+
+// GenerateFindingsSummary L6：核查发现综述生成（返回文本待评估员确认写入章节）。
+func (a *App) GenerateFindingsSummary(projectID int64, ip string) (*services.ReportAIText, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.GenerateFindingsSummary(a.currentUserID(), projectID, ip)
+}
+
+// GetAIConfig AI 增强页配置读取。
+func (a *App) GetAIConfig() services.AIConfig {
+	return services.LoadAIConfig()
+}
+
+// SaveAIConfig AI 模型配置保存（含模型目录校验/写审计/NLP 客户端重置）。
+func (a *App) SaveAIConfig(cfg services.AIConfig, ip string) (services.AIConfig, error) {
+	if err := a.requireAdmin(); err != nil {
+		return cfg, err
+	}
+	return a.svc.Risks.SaveAIConfig(a.currentUserID(), cfg, ip)
+}
+
+// ListLLMModels 拉取 LLM 端点可用模型列表（GET /models，供 AI 增强页可选下拉）。
+func (a *App) ListLLMModels(apiBase, apiKey string) ([]string, error) {
+	if strings.TrimSpace(apiBase) == "" {
+		apiBase = services.LoadAIConfig().LLMEffectiveAPIBase()
+	}
+	return llm.ListModels(apiBase, apiKey, 15)
+}
+
+// TestLLMConnection LLM sidecar 连通性测试（真实启动 + 一次小生成）。
+// 参数取前端当前输入值（所见即所测；空值回填默认）——修复：原先读已保存配置，
+// 用户填新地址未保存时测试仍连旧地址（报 WinError 10061 默认 Ollama）。
+func (a *App) TestLLMConnection(apiBase, model, apiKey string, timeoutSec int) map[string]any {
+	var cfg services.AIConfig
+	if strings.TrimSpace(apiBase) != "" || strings.TrimSpace(model) != "" || strings.TrimSpace(apiKey) != "" || timeoutSec > 0 {
+		cfg = services.AIConfig{LLMAPIBase: apiBase, LLMModel: model, LLMAPIKey: apiKey, LLMTimeoutSec: timeoutSec}
+	} else {
+		cfg = services.LoadAIConfig() // 全空 → 用已保存配置（兼容程序化调用）
+	}
+	apiBase, model, apiKey, timeoutSec = cfg.LLMEffectiveFull()
+	result := map[string]any{"api_base": apiBase, "model": model, "timeout_seconds": timeoutSec}
+	c, err := llm.NewLLMClient(apiBase, model, apiKey, timeoutSec)
+	if err != nil {
+		result["ok"] = false
+		result["error"] = err.Error()
+		return result
+	}
+	defer c.Close()
+	ok, reply, perr := c.Ping()
+	result["ok"] = ok
+	if perr != nil {
+		result["error"] = perr.Error()
+	} else {
+		result["note"] = "sidecar + LLM 服务就绪，测试回复：" + reply
+	}
+	return result
+}
+
+// TestNLPConnection NLP sidecar 连通性测试（真实启动 + ping；首次加载约 20s）。
+func (a *App) TestNLPConnection() map[string]any {
+	dir := services.NLPModelDirFor(services.LoadAIConfig())
+	result := map[string]any{"model_dir": dir}
+	if dir == "" {
+		result["ok"] = false
+		result["error"] = "模型目录未找到（请在下方配置或放置 chinese-roberta-wwm-ext）"
+		return result
+	}
+	c, err := layera.NewNLPClient(dir)
+	if err != nil {
+		result["ok"] = false
+		result["error"] = err.Error()
+		return result
+	}
+	defer c.Close()
+	result["ok"] = !c.Disabled
+	if c.Disabled {
+		result["error"] = "sidecar 启动后不可用"
+	} else {
+		result["note"] = "sidecar 已成功启动并就绪（测试进程已释放）"
+	}
+	return result
+}
+
+func (a *App) ListRiskAnalysis(projectID int64) ([]*models.RiskAnalysis, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.ListAnalysis(projectID)
+}
+
+func (a *App) SaveDisposal(d models.RiskDisposal, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.Risks.SaveDisposal(a.currentUserID(), &d, ip)
+}
+
+func (a *App) GetDisposal(riskID int64) (*models.RiskDisposal, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Risks.GetDisposal(riskID)
+}
+
+// ---------------------------------------------------------------------------
+// 技术核查
+// ---------------------------------------------------------------------------
+
+// RunTechCheck 技术核查（导入取证文件，adminOnly 页面）。
+func (a *App) RunTechCheck(projectID int64, filePath, ip string) (*models.TechCheckResult, error) {
+	if err := a.requireOperational(); err != nil {
+		return nil, err
+	}
+	return a.svc.TechChecks.RunFile(a.currentUserID(), projectID, filePath, ip)
+}
+
+func (a *App) ListTechChecks(projectID int64) ([]models.TechCheckResult, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.TechChecks.List(projectID)
+}
+
+func (a *App) ReviewTechCheck(id int64, status, ip string) error {
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	return a.svc.TechChecks.Review(a.currentUserID(), id, status, ip)
+}
+
+// ---------------------------------------------------------------------------
+// 对话框
+// ---------------------------------------------------------------------------
+
+func (a *App) OpenFileDialog() string {
+	if a.ctx == nil {
+		return ""
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{Title: "选择文件"})
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+func (a *App) SaveFileDialog(defaultName string) string {
+	if a.ctx == nil {
+		return ""
+	}
+	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{DefaultFilename: defaultName})
+	if err != nil {
+		return ""
+	}
+	return path
+}
+
+// ---------------------------------------------------------------------------
+// 报告
+// ---------------------------------------------------------------------------
+
+// GenerateReportDocx 生成 Word 报告。
+func (a *App) GenerateReportDocx(projectID int64, outDir, ip string) (string, error) {
+	if err := a.requireOperational(); err != nil {
+		return "", err
+	}
+	return a.svc.Reports.GenerateDocx(a.currentUserID(), projectID, outDir, ip)
+}
+
+func (a *App) GenerateReportPDF(projectID int64, outDir, ip string) (string, error) {
+	if err := a.requireOperational(); err != nil {
+		return "", err
+	}
+	return a.svc.Reports.GeneratePDF(a.currentUserID(), projectID, outDir, ip)
+}
+
+func (a *App) ListReportHistory(projectID int64) ([]repositories.ReportHistoryRecord, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.Reports.ListHistory(projectID)
+}
+
+// ---------------------------------------------------------------------------
+// 系统管理
+// ---------------------------------------------------------------------------
+
+func (a *App) appDBPath() string { return filepath.Join("data", "dsra-go.db") }
+
+// OpenFile 用系统默认程序打开文件（报告/证据等）。
+func (a *App) OpenFile(path string) error {
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("文件不存在: %s", path)
+	}
+	abs, _ := filepath.Abs(path)
+	return exec.Command("cmd", "/c", "start", "", abs).Start()
+}
+
+// OpenFolder 在文件管理器中打开目录。
+func (a *App) OpenFolder(dirPath string) error {
+	if err := os.MkdirAll(dirPath, 0o755); err != nil {
+		return err
+	}
+	abs, _ := filepath.Abs(dirPath)
+	return exec.Command("explorer", abs).Start()
+}
+
+func (a *App) BackupDatabase(backupPath, ip string) error {
+	if err := a.requireAdmin(); err != nil {
+		return err
+	}
+	return a.svc.System.BackupDatabase(a.currentUserID(), backupPath, ip)
+}
+
+func (a *App) ValidateRestoreFile(path string) (*repositories.SQLiteValidationResult, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.System.ValidateBackup(path)
+}
+
+func (a *App) RestoreDatabase(backupPath, ip string) (*services.LegacyImportSummary, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	res, err := a.svc.System.ValidateBackup(backupPath)
+	if err != nil {
+		a.svc.Audits.Log(a.currentUserID(), "恢复", "系统管理",
+			fmt.Sprintf("数据库恢复校验失败（%s）：%v", backupPath, err), "失败", ip)
+		return nil, err
+	}
+	cur, err := a.svc.System.AutoBackupCurrent()
+	if err != nil {
+		return nil, fmt.Errorf("恢复前自动备份失败: %w", err)
+	}
+	if err := a.svc.DB.Close(); err != nil {
+		return nil, err
+	}
+	if err := a.svc.System.ReplaceCurrentDB(backupPath); err != nil {
+		_ = a.svc.System.ReplaceCurrentDB(cur)
+		if db2, e2 := core.MustOpen(a.appDBPath()); e2 == nil {
+			a.svc = services.New(db2)
+			_ = a.svc.Bootstrap("data")
+		}
+		return nil, fmt.Errorf("替换数据库文件失败: %w", err)
+	}
+	db2, err := core.MustOpen(a.appDBPath())
+	if err != nil {
+		return nil, err
+	}
+	a.svc = services.New(db2)
+	if err := a.svc.Bootstrap("data"); err != nil {
+		return nil, err
+	}
+	out := &services.LegacyImportSummary{
+		CurrentBackup: cur, Projects: res.Projects, Users: res.Users,
+		InterviewItems: res.InterviewItems, HasLegacySchema: res.HasLegacySchema,
+	}
+	a.svc.Audits.Log(a.currentUserID(), "恢复", "系统管理",
+		fmt.Sprintf("数据库自 %s 恢复成功（项目 %d、用户 %d；恢复前备份：%s）",
+			backupPath, out.Projects, out.Users, cur), "成功", ip)
+	return out, nil
+}
+
+func (a *App) ExportAuditCSV(q AuditQuery, csvPath, ip string) error {
+	if err := a.requireAdmin(); err != nil {
+		return err
+	}
+	return a.svc.System.ExportAuditCSV(a.currentUserID(), repositories.QueryLogQuery{
+		UserID: q.UserID, OpType: q.OpType, Keyword: q.Keyword,
+		Page: q.Page, PageSize: q.PageSize,
+	}, csvPath, ip)
+}
+
+func (a *App) GetThresholds() services.Thresholds {
+	if a.svc == nil {
+		return services.Thresholds{High: 15, Medium: 6}
+	}
+	return a.svc.System.GetThresholds()
+}
+
+func (a *App) SetThresholds(high, medium int, ip string) error {
+	if err := a.requireAdmin(); err != nil {
+		return err
+	}
+	return a.svc.System.SetThresholds(a.currentUserID(), high, medium, ip)
+}
+
+func (a *App) GetLogRetentionDays() int {
+	if a.svc == nil {
+		return 365
+	}
+	return a.svc.System.GetLogRetentionDays()
+}
+
+func (a *App) SetLogRetentionDays(days int, ip string) error {
+	if err := a.requireAdmin(); err != nil {
+		return err
+	}
+	return a.svc.System.SetLogRetentionDays(a.currentUserID(), days, ip)
+}
+
+func (a *App) CleanupOrphanEvidence(daysOld int, ip string) (*services.CleanupResult, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.System.CleanupOrphanEvidence(a.currentUserID(), daysOld, ip)
+}
+
+// ---------------------------------------------------------------------------
+// 证据导入（F1）
+// ---------------------------------------------------------------------------
+
+// ImportEvidence 证据交换 JSON 导入（F1）。
+func (a *App) ImportEvidence(projectID int64, jsonPath, ip string) (*services.ImportResult, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.EvidenceImports.ImportFile(a.currentUserID(), projectID, jsonPath, ip)
+}
+
+func (a *App) ListEvidenceImports(projectID int64) ([]repositories.ImportRow, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.EvidenceImports.ListImports(projectID)
+}
+
+func (a *App) ListEvidenceFindings(projectID, importID int64, status string) ([]repositories.FindingRow, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.EvidenceImports.ListFindings(projectID, importID, status)
+}
+
+func (a *App) ReviewEvidenceFinding(findingID int64, status, ip string) (*models.Risk, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.EvidenceImports.ReviewFinding(a.currentUserID(), findingID, status, ip)
+}
+
+func (a *App) ImportEvidenceAssets(importID int64, ip string) (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.EvidenceImports.ImportAssets(a.currentUserID(), importID, ip)
+}
+
+// ---------------------------------------------------------------------------
+// 层次 B 主动核查（F2）
+// ---------------------------------------------------------------------------
+
+// StartLayerBScan 发起层次 B 深度扫描（probeLevel: passive/standard/deep，空 = standard）。
+func (a *App) StartLayerBScan(projectID int64, targets, scopeRef string, ports []int, ip, probeLevel string) (string, error) {
+	if err := a.requireAdmin(); err != nil {
+		return "", err
+	}
+	return a.svc.LayerB.StartScan(a.currentUserID(), projectID, targets, scopeRef, ports, ip, probeLevel)
+}
+
+func (a *App) CancelLayerBScan(taskID string) bool {
+	if a.svc == nil || a.orch == nil {
+		return false
+	}
+	return a.svc.LayerB.CancelScan(taskID)
+}
+
+func (a *App) ListWhitelistRules(projectID int64) ([]repositories.WhitelistRule, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.LayerB.ListRules(projectID)
+}
+
+func (a *App) AddWhitelistRule(ruleType, pattern, note, ip string) (int64, error) {
+	if err := a.requireAdmin(); err != nil {
+		return 0, err
+	}
+	return a.svc.LayerB.AddRule(a.currentUserID(), ruleType, pattern, note, ip)
+}
+
+func (a *App) DeleteWhitelistRule(id, projectID int64, ip string) error {
+	if err := a.requireAdmin(); err != nil {
+		return err
+	}
+	return a.svc.LayerB.DeleteRule(a.currentUserID(), id, projectID, ip)
+}
+
+// ---------------------------------------------------------------------------
+// F3：NVD / Web 探测 / 组件 / 规则包
+// ---------------------------------------------------------------------------
+
+func (a *App) ImportNVDFile(path, ip string) (int, error) {
+	if err := a.requireAdmin(); err != nil {
+		return 0, err
+	}
+	return a.svc.NVD.ImportFile(a.currentUserID(), path, ip)
+}
+
+func (a *App) QueryNVD(product, version string) ([]repositories.CVEHit, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	return a.svc.NVD.QueryCPE(product, version, 50)
+}
+
+func (a *App) NVDCount() (int, error) {
+	if err := a.requireSvc(); err != nil {
+		return 0, err
+	}
+	return a.svc.NVD.Count()
+}
+
+func (a *App) RunWebVulnScan(projectID int64, baseURL, scopeRef, ip string) ([]engines.Finding, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(scopeRef) == "" {
+		a.svc.Audits.Log(a.currentUserID(), "授权确认", "Web漏洞探测",
+			fmt.Sprintf("项目 %d 发起 Web 探测被拒绝：授权凭证缺失", projectID), "失败：未授权", ip)
+		return nil, fmt.Errorf("未提供授权范围凭证：主动探测必须在书面授权范围内执行")
+	}
+	eng := &layerb.WebVulnEngine{}
+	res, err := eng.Run(engines.RunContext{Target: baseURL})
+	if err != nil {
+		return nil, err
+	}
+	var rows []repositories.FindingRow
+	for _, f := range res.Findings {
+		rows = append(rows, repositories.FindingRow{
+			RuleID: f.RuleID, Category: "vulnerability", ItemCode: f.ItemCode,
+			Verdict: f.Verdict, SummaryText: f.Summary, DetailText: f.Detail,
+		})
+	}
+	_, err = a.svc.EvidenceImports.ImportInternal(a.currentUserID(), projectID,
+		"Web漏洞探测 "+baseURL, rows, "[]", ip)
+	if err != nil {
+		return nil, err
+	}
+	return res.Findings, nil
+}
+
+func (a *App) ListComponents() ([]services.ComponentStatus, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
+	return a.svc.Components.ListComponents()
+}
+
+func (a *App) VerifyRulesPack() ([]string, error) {
+	if err := a.requireSvc(); err != nil {
+		return nil, err
+	}
+	rulesDir := "rules"
+	if a.rulesDirFn != nil {
+		rulesDir = a.rulesDirFn()
+	}
+	return a.svc.Components.VerifyRulesPack(rulesDir)
+}
+
+// ---------------------------------------------------------------------------
+// 审计
+// ---------------------------------------------------------------------------
+
+type AuditQuery struct {
+	UserID   int64  `json:"user_id"`
+	OpType   string `json:"op_type"`
+	Keyword  string `json:"keyword"`
+	Page     int    `json:"page"`
+	PageSize int    `json:"page_size"`
+}
+
+func (a *App) ListAuditLogs(q AuditQuery) ([]*models.OperationLog, int, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, 0, err
+	}
+	return a.svc.Audits.Query(repositories.QueryLogQuery{
+		UserID: q.UserID, OpType: q.OpType, Keyword: q.Keyword,
+		Page: q.Page, PageSize: q.PageSize,
+	})
+}

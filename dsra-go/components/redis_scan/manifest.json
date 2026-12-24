@@ -1,0 +1,8 @@
+{
+  "name": "redis_scan",
+  "version": "1.0.0",
+  "protocol": "stdio-json-v1",
+  "binary": "redis_scan.exe",
+  "capabilities": ["redis_unauth", "redis_weak_password", "redis_version_probe"],
+  "_note": "可选组件：Redis 直连检测（未授权 PING/AUTH 弱口令/INFO 版本，RESP 纯标准库实现零依赖，仅只读命令）。构建：cd components/redis_scan && go build -o redis_scan.exe .。缺失时主程序降级诊断，不阻塞。"
+}

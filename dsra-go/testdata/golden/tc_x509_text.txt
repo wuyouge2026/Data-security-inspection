@@ -1,0 +1,6 @@
+Certificate:
+    Signature Algorithm: md5WithRSAEncryption
+        Not Before: Jan  1 00:00:00 2020 GMT
+        Not After : Jan  1 00:00:00 2020 GMT
+    Public Key Algorithm: rsaEncryption
+        Public-Key: (1024 bit)

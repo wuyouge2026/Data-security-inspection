@@ -1,0 +1,10 @@
+{
+ "name": "sqlserver_scan",
+ "version": "1.0.0",
+ "protocol": "stdio-json-v1",
+ "binary": "sqlserver_scan.exe",
+ "capabilities": [
+  "sqlserver_prelogin_probe"
+ ],
+ "_note": "SQL Server TDS Prelogin 握手识别（零依赖 socket，非破坏性，仅握手不登录）。"
+}

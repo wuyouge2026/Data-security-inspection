@@ -1,0 +1,62 @@
+{
+ "version": "1.0.0",
+ "updated_at": "2026-12-04",
+ "fingerprints": [
+  {
+   "id": "FP-TOMCAT",
+   "product": "Apache Tomcat",
+   "target": "server",
+   "match": "Apache-Coyote/|Tomcat/",
+   "item_code": "3-3-1-001"
+  },
+  {
+   "id": "FP-NGINX",
+   "product": "Nginx",
+   "target": "server",
+   "match": "nginx/",
+   "item_code": "3-3-1-001"
+  },
+  {
+   "id": "FP-IIS",
+   "product": "Microsoft IIS",
+   "target": "server",
+   "match": "IIS/\\d",
+   "item_code": "3-3-1-001"
+  },
+  {
+   "id": "FP-APACHE",
+   "product": "Apache httpd",
+   "target": "server",
+   "match": "Apache/\\d",
+   "item_code": "3-3-1-001"
+  },
+  {
+   "id": "FP-JBOSS",
+   "product": "JBoss/WildFly",
+   "target": "server",
+   "match": "JBoss|WildFly",
+   "item_code": "3-3-1-001"
+  },
+  {
+   "id": "FP-WEBLOGIC",
+   "product": "WebLogic",
+   "target": "body",
+   "match": "WebLogic|bea_wls",
+   "item_code": "3-3-1-001"
+  },
+  {
+   "id": "FP-SPRING",
+   "product": "Spring Boot Actuator",
+   "target": "body",
+   "match": "Whitelabel Error Page|actuator",
+   "item_code": "3-3-1-001"
+  },
+  {
+   "id": "FP-DOCKER",
+   "product": "Docker Registry",
+   "target": "body",
+   "match": "docker-distribution",
+   "item_code": "3-3-1-001"
+  }
+ ]
+}

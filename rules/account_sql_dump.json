@@ -1,0 +1,52 @@
+{
+  "_readme": "A2 SQL 导出账号核查规则。针对 mysqldump 全量导出或账号初始化脚本中的 CREATE USER / GRANT 语句做静态检查。",
+  "rule_set": "mysql_sql_dump",
+  "check_type": "account_privilege",
+  "version": "1.1.0",
+  "parser_type": "sql_text",
+  "file_patterns": [
+    ".sql",
+    ".txt"
+  ],
+  "content_patterns": [
+    "CREATE\\s+USER",
+    "GRANT\\s+"
+  ],
+  "applies_to_items": [
+    "3-2-1-001",
+    "3-2-1-002",
+    "3-2-1-005"
+  ],
+  "rules": [
+    {
+      "id": "SQL-CREATE-EMPTY-PWD",
+      "type": "sql",
+      "name": "空口令账号语句",
+      "item_code": "3-2-1-001",
+      "sql_kind": "create_user",
+      "check": "empty_password",
+      "hit_verdict": "fail",
+      "advice": "CREATE USER 语句未设置口令（IDENTIFIED BY 为空），存在无鉴权访问风险，建议立即补充强口令。"
+    },
+    {
+      "id": "SQL-CREATE-WILD-HOST",
+      "type": "sql",
+      "name": "任意主机账号语句",
+      "item_code": "3-2-1-002",
+      "sql_kind": "create_user",
+      "check": "wild_host",
+      "hit_verdict": "fail",
+      "advice": "CREATE USER 语句授权主机为 %（任意主机），建议收敛为具体应用服务器地址。"
+    },
+    {
+      "id": "SQL-GRANT-ALL",
+      "type": "sql",
+      "name": "全局高权限授予语句",
+      "item_code": "3-2-1-005",
+      "sql_kind": "grant",
+      "hit_verdict": "fail",
+      "advice": "GRANT ALL PRIVILEGES ON *.* 或 SUPER 权限授予业务账号，违反最小权限原则，建议按库表级别重新授权。"
+    }
+  ],
+  "updated_at": "2026-11-13"
+}

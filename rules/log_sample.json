@@ -1,0 +1,65 @@
+{
+  "_readme": "A4 审计日志抽样核查规则。取证格式：系统/数据库审计日志样本（CSV/TSV 表格日志或文本行式日志）。判定逻辑：①时间跨度核算留存时长（3-8-2-003 要求六个月以上）；②日志要素列完整性（3-8-2-002：执行时间、操作账号、IP、处理方式等）；③审计记录存在性（3-8-1-002）；④登录失败类异常事件捕获（3-3-1-002）。样本范围有限时一律保守降级为部分符合（转人工），不武断判不符合。",
+  "rule_set": "audit_log_sample",
+  "check_type": "log_sample",
+  "version": "1.1.0",
+  "parser_type": "log_text",
+  "file_patterns": [
+    ".log",
+    ".csv",
+    ".txt",
+    ".tsv"
+  ],
+  "content_patterns": [
+    "\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}",
+    "\\b\\d{1,2}:\\d{2}:\\d{2}\\b",
+    "\\[(INFO|WARN|ERROR|auth)\\]"
+  ],
+  "applies_to_items": [
+    "3-3-1-002",
+    "3-8-1-002",
+    "3-8-2-002",
+    "3-8-2-003"
+  ],
+  "rules": [
+    {
+      "id": "LOG-RETENTION-SPAN",
+      "type": "log",
+      "name": "日志留存时长核算",
+      "item_code": "3-8-2-003",
+      "log_check": "time_span_days",
+      "min_days": 180,
+      "advice": "法律法规要求日志保存六个月以上。样本跨度不足时可能是导出范围有限，请人工向系统管理员核实实际留存策略与自动清理周期。"
+    },
+    {
+      "id": "LOG-ELEMENTS",
+      "type": "log",
+      "name": "日志记录要素完整性",
+      "item_code": "3-8-2-002",
+      "log_check": "required_columns",
+      "required": [
+        "time",
+        "user"
+      ],
+      "advice": "日志应至少包含执行时间与操作账号要素，理想情况下还包含 IP 地址与处理方式（操作类型）。要素缺失时请人工核实日志系统配置。"
+    },
+    {
+      "id": "LOG-AUDIT-COVERAGE",
+      "type": "log",
+      "name": "审计记录持续产生",
+      "item_code": "3-8-1-002",
+      "log_check": "has_rows",
+      "min_rows": 1,
+      "advice": "样本含实际审计记录可佐证审计能力在运行；请人工核实审计范围是否覆盖用户行为、数据库访问、数据接口调用等关键环节。"
+    },
+    {
+      "id": "LOG-FAILURE-EVENTS",
+      "type": "log",
+      "name": "异常登录事件捕获",
+      "item_code": "3-3-1-002",
+      "log_check": "failure_events",
+      "advice": "样本中捕获到登录失败类事件说明异常行为被记录；请人工核实是否配套告警通知与跟踪处置机制。未发现不代表能力缺失（可能与样本时段有关）。"
+    }
+  ],
+  "updated_at": "2026-11-13"
+}

@@ -1,0 +1,971 @@
+{
+ "generated_on": "2026-11-09",
+ "entries": [
+  {
+   "file": "tc_mysql.cnf",
+   "kind": "run_check",
+   "result": {
+    "check_type": "config_baseline",
+    "file_name": "tc_mysql.cnf",
+    "file_hash": "756f46744e6fa8364ede238c1eb9877cfa3601c51abb86e4a67634675bebd459",
+    "rule_set_names": [
+     "mysql_config"
+    ],
+    "rule_set_version": "1.1.0",
+    "summary": {
+     "pass": 2,
+     "partial": 1,
+     "fail": 5,
+     "not_found": 0,
+     "error": 0,
+     "total": 8
+    },
+    "item_verdicts": {
+     "3-2-1-001": {
+      "verdict": "fail",
+      "rule_ids": [
+       "MYSQL-PWD-COMPLEXITY",
+       "MYSQL-PWD-LIFETIME"
+      ],
+      "details": [
+       "配置项 validate_password 当前值：ON",
+       "配置项 default_password_lifetime 当前值：0"
+      ],
+      "advice": "建议 default_password_lifetime 设置为 1-180 天（常见 90 天），避免口令长期不更换；0 表示永不过期，需整改。",
+      "verdict_label": "不符合",
+      "detail": "配置项 validate_password 当前值：ON；配置项 default_password_lifetime 当前值：0"
+     },
+     "3-1-1-001": {
+      "verdict": "fail",
+      "rule_ids": [
+       "MYSQL-BIND-ADDR"
+      ],
+      "details": [
+       "配置项 bind-address 当前值：0.0.0.0"
+      ],
+      "advice": "建议 bind-address 绑定内网地址或本机回环，避免数据库端口对全网络监听；确需远程访问时应通过网络分区分域与防火墙策略收敛访问来源。",
+      "verdict_label": "不符合",
+      "detail": "配置项 bind-address 当前值：0.0.0.0"
+     },
+     "3-6-1-002": {
+      "verdict": "fail",
+      "rule_ids": [
+       "MYSQL-SECURE-FILE-PRIV",
+       "MYSQL-LOCAL-INFILE",
+       "MYSQL-REQUIRE-TLS"
+      ],
+      "details": [
+       "配置项 secure_file_priv 当前值：NULL",
+       "配置项 local_infile 当前值：1",
+       "配置项 require_secure_transport 当前值：1"
+      ],
+      "advice": "secure_file_priv 为 NULL 表示禁止文件导入导出（最安全）；设置为具体目录表示受限导出；为空表示不限制，存在通过 LOAD DATA/INTO OUTFILE 读写文件的风险。",
+      "verdict_label": "不符合",
+      "detail": "配置项 secure_file_priv 当前值：NULL；配置项 local_infile 当前值：1；配置项 require_secure_transport 当前值：1"
+     },
+     "3-8-1-002": {
+      "verdict": "partial",
+      "rule_ids": [
+       "MYSQL-GENERAL-LOG"
+      ],
+      "details": [
+       "配置项 general_log 未在文件中发现"
+      ],
+      "advice": "general_log=ON 可记录全部访问行为；若使用企业级审计插件（如 audit plugin、数据库审计网关）实现，general_log 可保持关闭，请在人工复核时核实审计覆盖范围与日志留存时长（不少于 6 个月）。",
+      "verdict_label": "部分符合",
+      "detail": "配置项 general_log 未在文件中发现"
+     },
+     "3-7-1-003": {
+      "verdict": "fail",
+      "rule_ids": [
+       "MYSQL-BINLOG"
+      ],
+      "details": [
+       "配置项 log_bin 当前值：OFF"
+      ],
+      "advice": "开启 log_bin（二进制日志）是数据备份恢复与误操作回溯的技术基础；请同时核实备份周期与备份文件完整性查验机制。",
+      "verdict_label": "不符合",
+      "detail": "配置项 log_bin 当前值：OFF"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "MYSQL-PWD-COMPLEXITY",
+      "rule_name": "口令复杂度校验插件",
+      "item_code": "3-2-1-001",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "配置项 validate_password 当前值：ON",
+      "advice": "建议启用 validate_password 组件（MySQL 8：validate_password.policy=MEDIUM 及以上），强制口令复杂度并定期更换。若采用应用层或其他方式实现复杂度校验，请在人工复核时说明。"
+     },
+     {
+      "rule_id": "MYSQL-PWD-LIFETIME",
+      "rule_name": "口令定期更换策略",
+      "item_code": "3-2-1-001",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 default_password_lifetime 当前值：0",
+      "advice": "建议 default_password_lifetime 设置为 1-180 天（常见 90 天），避免口令长期不更换；0 表示永不过期，需整改。"
+     },
+     {
+      "rule_id": "MYSQL-BIND-ADDR",
+      "rule_name": "数据库服务监听范围",
+      "item_code": "3-1-1-001",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 bind-address 当前值：0.0.0.0",
+      "advice": "建议 bind-address 绑定内网地址或本机回环，避免数据库端口对全网络监听；确需远程访问时应通过网络分区分域与防火墙策略收敛访问来源。"
+     },
+     {
+      "rule_id": "MYSQL-SECURE-FILE-PRIV",
+      "rule_name": "数据文件导入导出限制",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 secure_file_priv 当前值：NULL",
+      "advice": "secure_file_priv 为 NULL 表示禁止文件导入导出（最安全）；设置为具体目录表示受限导出；为空表示不限制，存在通过 LOAD DATA/INTO OUTFILE 读写文件的风险。"
+     },
+     {
+      "rule_id": "MYSQL-LOCAL-INFILE",
+      "rule_name": "本地文件加载开关",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 local_infile 当前值：1",
+      "advice": "建议关闭 local_infile（SET GLOBAL local_infile=0），防止客户端读取本地敏感文件；确有批量导入需求时按需临时开启并及时关闭。"
+     },
+     {
+      "rule_id": "MYSQL-REQUIRE-TLS",
+      "rule_name": "连接加密强制策略",
+      "item_code": "3-6-1-002",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "配置项 require_secure_transport 当前值：1",
+      "advice": "建议开启 require_secure_transport 强制所有连接使用 TLS 加密传输；若通过 SSL 隧道或专线加密实现，请在人工复核时说明。"
+     },
+     {
+      "rule_id": "MYSQL-GENERAL-LOG",
+      "rule_name": "数据库审计日志开关",
+      "item_code": "3-8-1-002",
+      "verdict": "partial",
+      "verdict_label": "部分符合",
+      "detail": "配置项 general_log 未在文件中发现",
+      "advice": "general_log=ON 可记录全部访问行为；若使用企业级审计插件（如 audit plugin、数据库审计网关）实现，general_log 可保持关闭，请在人工复核时核实审计覆盖范围与日志留存时长（不少于 6 个月）。"
+     },
+     {
+      "rule_id": "MYSQL-BINLOG",
+      "rule_name": "二进制日志（数据恢复依据）",
+      "item_code": "3-7-1-003",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 log_bin 当前值：OFF",
+      "advice": "开启 log_bin（二进制日志）是数据备份恢复与误操作回溯的技术基础；请同时核实备份周期与备份文件完整性查验机制。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_secedit.inf",
+   "kind": "run_check",
+   "result": {
+    "check_type": "config_baseline",
+    "file_name": "tc_secedit.inf",
+    "file_hash": "85f42de7d7905d3a3c7e6b92a2a70ed698493c09b1dc98e113543465cd9c8027",
+    "rule_set_names": [
+     "windows_password_policy"
+    ],
+    "rule_set_version": "1.1.0",
+    "summary": {
+     "pass": 2,
+     "partial": 0,
+     "fail": 2,
+     "not_found": 0,
+     "error": 0,
+     "total": 4
+    },
+    "item_verdicts": {
+     "3-2-1-001": {
+      "verdict": "fail",
+      "rule_ids": [
+       "WIN-PWD-MIN-LEN",
+       "WIN-PWD-COMPLEXITY",
+       "WIN-PWD-MAX-AGE"
+      ],
+      "details": [
+       "配置项 min_pwd_len 当前值：12",
+       "配置项 pwd_complexity 当前值：Enabled",
+       "配置项 max_pwd_age 当前值：0"
+      ],
+      "advice": "建议口令最长使用期限不超过 90 天；设置为 0 表示口令永不过期，需整改。超过 90 天视为部分符合。",
+      "verdict_label": "不符合",
+      "detail": "配置项 min_pwd_len 当前值：12；配置项 pwd_complexity 当前值：Enabled；配置项 max_pwd_age 当前值：0"
+     },
+     "3-2-1-003": {
+      "verdict": "fail",
+      "rule_ids": [
+       "WIN-LOCKOUT-THRESHOLD"
+      ],
+      "details": [
+       "配置项 lockout_threshold 当前值：3"
+      ],
+      "advice": "建议账户锁定阈值设置为 5-10 次（0 表示不锁定，无法抵御口令暴力破解）；超过 10 次视为部分符合。",
+      "verdict_label": "不符合",
+      "detail": "配置项 lockout_threshold 当前值：3"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "WIN-PWD-MIN-LEN",
+      "rule_name": "口令最小长度",
+      "item_code": "3-2-1-001",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "配置项 min_pwd_len 当前值：12",
+      "advice": "建议口令最小长度不小于 8 位（重要系统建议 12 位以上）；6-7 位视为部分符合，需结合复杂度策略综合判断。"
+     },
+     {
+      "rule_id": "WIN-PWD-COMPLEXITY",
+      "rule_name": "口令复杂度要求",
+      "item_code": "3-2-1-001",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "配置项 pwd_complexity 当前值：Enabled",
+      "advice": "建议启用密码复杂性要求（包含大小写字母、数字、特殊字符中的至少三类）。"
+     },
+     {
+      "rule_id": "WIN-PWD-MAX-AGE",
+      "rule_name": "口令最长使用期限",
+      "item_code": "3-2-1-001",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 max_pwd_age 当前值：0",
+      "advice": "建议口令最长使用期限不超过 90 天；设置为 0 表示口令永不过期，需整改。超过 90 天视为部分符合。"
+     },
+     {
+      "rule_id": "WIN-LOCKOUT-THRESHOLD",
+      "rule_name": "账户锁定阈值",
+      "item_code": "3-2-1-003",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 lockout_threshold 当前值：3",
+      "advice": "建议账户锁定阈值设置为 5-10 次（0 表示不锁定，无法抵御口令暴力破解）；超过 10 次视为部分符合。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_mysql_accounts.csv",
+   "kind": "run_check",
+   "result": {
+    "check_type": "account_privilege",
+    "file_name": "tc_mysql_accounts.csv",
+    "file_hash": "f2a664dc5894245dc8f3240146e0320f96ebe83de9945e600ef30b5252d59056",
+    "rule_set_names": [
+     "mysql_accounts_csv"
+    ],
+    "rule_set_version": "1.1.0",
+    "summary": {
+     "pass": 0,
+     "partial": 0,
+     "fail": 5,
+     "not_found": 0,
+     "error": 0,
+     "total": 5
+    },
+    "item_verdicts": {
+     "3-2-1-001": {
+      "verdict": "fail",
+      "rule_ids": [
+       "ACC-MYSQL-EMPTY-PWD",
+       "ACC-MYSQL-LEGACY-EMPTY-PWD"
+      ],
+      "details": [
+       "命中 2 个账号：root@%、?@%",
+       "命中 4 个账号：root@%、app@%、?@%、admin@%"
+      ],
+      "advice": "存在空口令账号，任何可连接者均可直接登录，属于高危配置。建议立即为账号设置强口令或禁用该账号。",
+      "verdict_label": "不符合",
+      "detail": "命中 2 个账号：root@%、?@%；命中 4 个账号：root@%、app@%、?@%、admin@%"
+     },
+     "3-2-1-002": {
+      "verdict": "fail",
+      "rule_ids": [
+       "ACC-MYSQL-WILD-HOST"
+      ],
+      "details": [
+       "命中 4 个账号：root@%、app@%、?@%、admin@%"
+      ],
+      "advice": "账号 host 为 % 表示允许任意主机连接数据库。建议收敛为具体应用服务器 IP 段，配合网络分区分域控制访问来源。",
+      "verdict_label": "不符合",
+      "detail": "命中 4 个账号：root@%、app@%、?@%、admin@%"
+     },
+     "3-2-1-005": {
+      "verdict": "fail",
+      "rule_ids": [
+       "ACC-MYSQL-SUPER-PRIV"
+      ],
+      "details": [
+       "命中 1 个账号：admin@%"
+      ],
+      "advice": "非系统账号持有 SUPER/管理员权限，违反最小权限原则。建议为业务账号仅授予所需库表的最小权限，管理操作由独立 DBA 账号执行。",
+      "verdict_label": "不符合",
+      "detail": "命中 1 个账号：admin@%"
+     },
+     "3-2-2-002": {
+      "verdict": "fail",
+      "rule_ids": [
+       "ACC-MYSQL-ANON"
+      ],
+      "details": [
+       "命中 1 个账号：?@%"
+      ],
+      "advice": "存在匿名（空用户名）账号，应予以删除；匿名账号无法追溯操作者，不符合账号梳理要求。",
+      "verdict_label": "不符合",
+      "detail": "命中 1 个账号：?@%"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "ACC-MYSQL-EMPTY-PWD",
+      "rule_name": "空口令账号",
+      "item_code": "3-2-1-001",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "命中 2 个账号：root@%、?@%",
+      "advice": "存在空口令账号，任何可连接者均可直接登录，属于高危配置。建议立即为账号设置强口令或禁用该账号。"
+     },
+     {
+      "rule_id": "ACC-MYSQL-LEGACY-EMPTY-PWD",
+      "rule_name": "空口令账号（旧版 password 列）",
+      "item_code": "3-2-1-001",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "命中 4 个账号：root@%、app@%、?@%、admin@%",
+      "advice": "存在空口令账号（旧版本 password 列导出），建议立即设置强口令或禁用。"
+     },
+     {
+      "rule_id": "ACC-MYSQL-WILD-HOST",
+      "rule_name": "任意主机可连接账号",
+      "item_code": "3-2-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "命中 4 个账号：root@%、app@%、?@%、admin@%",
+      "advice": "账号 host 为 % 表示允许任意主机连接数据库。建议收敛为具体应用服务器 IP 段，配合网络分区分域控制访问来源。"
+     },
+     {
+      "rule_id": "ACC-MYSQL-SUPER-PRIV",
+      "rule_name": "业务账号持有管理员权限",
+      "item_code": "3-2-1-005",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "命中 1 个账号：admin@%",
+      "advice": "非系统账号持有 SUPER/管理员权限，违反最小权限原则。建议为业务账号仅授予所需库表的最小权限，管理操作由独立 DBA 账号执行。"
+     },
+     {
+      "rule_id": "ACC-MYSQL-ANON",
+      "rule_name": "匿名账号",
+      "item_code": "3-2-2-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "命中 1 个账号：?@%",
+      "advice": "存在匿名（空用户名）账号，应予以删除；匿名账号无法追溯操作者，不符合账号梳理要求。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_mysql_dump.sql",
+   "kind": "run_check",
+   "result": {
+    "check_type": "account_privilege",
+    "file_name": "tc_mysql_dump.sql",
+    "file_hash": "f1dbe4e3e5c2f9bec722d88d9535265586898ca4824f5bb44c649125663acbf1",
+    "rule_set_names": [
+     "mysql_sql_dump"
+    ],
+    "rule_set_version": "1.1.0",
+    "summary": {
+     "pass": 1,
+     "partial": 0,
+     "fail": 2,
+     "not_found": 0,
+     "error": 0,
+     "total": 3
+    },
+    "item_verdicts": {
+     "3-2-1-001": {
+      "verdict": "fail",
+      "rule_ids": [
+       "SQL-CREATE-EMPTY-PWD"
+      ],
+      "details": [
+       "命中 1 处：backup@%;（空口令）"
+      ],
+      "advice": "CREATE USER 语句未设置口令（IDENTIFIED BY 为空），存在无鉴权访问风险，建议立即补充强口令。",
+      "verdict_label": "不符合",
+      "detail": "命中 1 处：backup@%;（空口令）"
+     },
+     "3-2-1-002": {
+      "verdict": "pass",
+      "rule_ids": [
+       "SQL-CREATE-WILD-HOST"
+      ],
+      "details": [
+       "未发现命中该风险的账号语句"
+      ],
+      "advice": "",
+      "verdict_label": "符合",
+      "detail": "未发现命中该风险的账号语句"
+     },
+     "3-2-1-005": {
+      "verdict": "fail",
+      "rule_ids": [
+       "SQL-GRANT-ALL"
+      ],
+      "details": [
+       "命中 1 处：dev@localhost（*.* TO 'root'@'%';\nGRANT SELECT, INSERT ON db1.* 高权限授予）"
+      ],
+      "advice": "GRANT ALL PRIVILEGES ON *.* 或 SUPER 权限授予业务账号，违反最小权限原则，建议按库表级别重新授权。",
+      "verdict_label": "不符合",
+      "detail": "命中 1 处：dev@localhost（*.* TO 'root'@'%';\nGRANT SELECT, INSERT ON db1.* 高权限授予）"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "SQL-CREATE-EMPTY-PWD",
+      "rule_name": "空口令账号语句",
+      "item_code": "3-2-1-001",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "命中 1 处：backup@%;（空口令）",
+      "advice": "CREATE USER 语句未设置口令（IDENTIFIED BY 为空），存在无鉴权访问风险，建议立即补充强口令。"
+     },
+     {
+      "rule_id": "SQL-CREATE-WILD-HOST",
+      "rule_name": "任意主机账号语句",
+      "item_code": "3-2-1-002",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "未发现命中该风险的账号语句",
+      "advice": ""
+     },
+     {
+      "rule_id": "SQL-GRANT-ALL",
+      "rule_name": "全局高权限授予语句",
+      "item_code": "3-2-1-005",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "命中 1 处：dev@localhost（*.* TO 'root'@'%';\nGRANT SELECT, INSERT ON db1.* 高权限授予）",
+      "advice": "GRANT ALL PRIVILEGES ON *.* 或 SUPER 权限授予业务账号，违反最小权限原则，建议按库表级别重新授权。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_win_accounts.csv",
+   "kind": "run_check",
+   "result": {
+    "check_type": "account_privilege",
+    "file_name": "tc_win_accounts.csv",
+    "file_hash": "fce137ccb51134bba9abb9c0454e2be5dd09c09c3b18808731230e072f6fba5f",
+    "rule_set_names": [
+     "windows_accounts_csv"
+    ],
+    "rule_set_version": "1.1.0",
+    "summary": {
+     "pass": 0,
+     "partial": 1,
+     "fail": 0,
+     "not_found": 0,
+     "error": 0,
+     "total": 1
+    },
+    "item_verdicts": {
+     "3-2-2-002": {
+      "verdict": "partial",
+      "rule_ids": [
+       "ACC-WIN-PWD-NEVER-EXPIRE"
+      ],
+      "details": [
+       "命中 1 个账号：user1"
+      ],
+      "advice": "以下账号口令永不过期，建议纳入口令定期更换策略；服务账号确需不过期时，请人工核实并说明管理补偿措施。",
+      "verdict_label": "部分符合",
+      "detail": "命中 1 个账号：user1"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "ACC-WIN-PWD-NEVER-EXPIRE",
+      "rule_name": "口令永不过期账号",
+      "item_code": "3-2-2-002",
+      "verdict": "partial",
+      "verdict_label": "部分符合",
+      "detail": "命中 1 个账号：user1",
+      "advice": "以下账号口令永不过期，建议纳入口令定期更换策略；服务账号确需不过期时，请人工核实并说明管理补偿措施。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_audit_log.csv",
+   "kind": "run_check",
+   "result": {
+    "check_type": "log_sample",
+    "file_name": "tc_audit_log.csv",
+    "file_hash": "26ba05c1105ad1b067b7979ee95990ab6875210fc2147dd8dcfbbf579310223c",
+    "rule_set_names": [
+     "audit_log_sample"
+    ],
+    "rule_set_version": "1.1.0",
+    "summary": {
+     "pass": 4,
+     "partial": 0,
+     "fail": 0,
+     "not_found": 0,
+     "error": 0,
+     "total": 4
+    },
+    "item_verdicts": {
+     "3-8-2-003": {
+      "verdict": "pass",
+      "rule_ids": [
+       "LOG-RETENTION-SPAN"
+      ],
+      "details": [
+       "样本时间跨度 200 天，满足 180 天留存要求"
+      ],
+      "advice": "",
+      "verdict_label": "符合",
+      "detail": "样本时间跨度 200 天，满足 180 天留存要求"
+     },
+     "3-8-2-002": {
+      "verdict": "pass",
+      "rule_ids": [
+       "LOG-ELEMENTS"
+      ],
+      "details": [
+       "日志要素齐全：time、user"
+      ],
+      "advice": "",
+      "verdict_label": "符合",
+      "detail": "日志要素齐全：time、user"
+     },
+     "3-8-1-002": {
+      "verdict": "pass",
+      "rule_ids": [
+       "LOG-AUDIT-COVERAGE"
+      ],
+      "details": [
+       "样本包含 5 条审计记录，审计日志在持续产生"
+      ],
+      "advice": "",
+      "verdict_label": "符合",
+      "detail": "样本包含 5 条审计记录，审计日志在持续产生"
+     },
+     "3-3-1-002": {
+      "verdict": "pass",
+      "rule_ids": [
+       "LOG-FAILURE-EVENTS"
+      ],
+      "details": [
+       "样本中发现 2 处登录失败/鉴权失败记录，异常行为已被审计捕获"
+      ],
+      "advice": "",
+      "verdict_label": "符合",
+      "detail": "样本中发现 2 处登录失败/鉴权失败记录，异常行为已被审计捕获"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "LOG-RETENTION-SPAN",
+      "rule_name": "日志留存时长核算",
+      "item_code": "3-8-2-003",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "样本时间跨度 200 天，满足 180 天留存要求",
+      "advice": "法律法规要求日志保存六个月以上。样本跨度不足时可能是导出范围有限，请人工向系统管理员核实实际留存策略与自动清理周期。"
+     },
+     {
+      "rule_id": "LOG-ELEMENTS",
+      "rule_name": "日志记录要素完整性",
+      "item_code": "3-8-2-002",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "日志要素齐全：time、user",
+      "advice": "日志应至少包含执行时间与操作账号要素，理想情况下还包含 IP 地址与处理方式（操作类型）。要素缺失时请人工核实日志系统配置。"
+     },
+     {
+      "rule_id": "LOG-AUDIT-COVERAGE",
+      "rule_name": "审计记录持续产生",
+      "item_code": "3-8-1-002",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "样本包含 5 条审计记录，审计日志在持续产生",
+      "advice": "样本含实际审计记录可佐证审计能力在运行；请人工核实审计范围是否覆盖用户行为、数据库访问、数据接口调用等关键环节。"
+     },
+     {
+      "rule_id": "LOG-FAILURE-EVENTS",
+      "rule_name": "异常登录事件捕获",
+      "item_code": "3-3-1-002",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "样本中发现 2 处登录失败/鉴权失败记录，异常行为已被审计捕获",
+      "advice": "样本中捕获到登录失败类事件说明异常行为被记录；请人工核实是否配套告警通知与跟踪处置机制。未发现不代表能力缺失（可能与样本时段有关）。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_ssl.conf",
+   "kind": "run_check",
+   "result": {
+    "check_type": "encryption_tls",
+    "file_name": "tc_ssl.conf",
+    "file_hash": "f973c8af95f40531e8df095b122a4c233008cf8405f8bb437cf80526f35ae2c2",
+    "rule_set_names": [
+     "tls_config"
+    ],
+    "rule_set_version": "1.1.0",
+    "summary": {
+     "pass": 0,
+     "partial": 0,
+     "fail": 2,
+     "not_found": 0,
+     "error": 0,
+     "total": 2
+    },
+    "item_verdicts": {
+     "3-6-1-002": {
+      "verdict": "fail",
+      "rule_ids": [
+       "TLS-PROTO-CONFIG",
+       "TLS-CIPHER-CONFIG"
+      ],
+      "details": [
+       "配置项 ssl_protocols 当前值：TLSv1 TLSv1.2（命中禁用项：tlsv1）",
+       "配置项 ssl_ciphers 当前值：RC4-SHA:AES128-GCM-SHA256（命中禁用项：rc4）"
+      ],
+      "advice": "建议仅启用 TLSv1.2 与 TLSv1.3（nginx：ssl_protocols TLSv1.2 TLSv1.3;）；SSLv3/TLS1.0/TLS1.1 存在已知攻击应禁用。若服务由网关/负载均衡统一终结 TLS，请人工核实其协议配置。",
+      "verdict_label": "不符合",
+      "detail": "配置项 ssl_protocols 当前值：TLSv1 TLSv1.2（命中禁用项：tlsv1）；配置项 ssl_ciphers 当前值：RC4-SHA:AES128-GCM-SHA256（命中禁用项：rc4）"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "TLS-PROTO-CONFIG",
+      "rule_name": "TLS 协议版本配置",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 ssl_protocols 当前值：TLSv1 TLSv1.2（命中禁用项：tlsv1）",
+      "advice": "建议仅启用 TLSv1.2 与 TLSv1.3（nginx：ssl_protocols TLSv1.2 TLSv1.3;）；SSLv3/TLS1.0/TLS1.1 存在已知攻击应禁用。若服务由网关/负载均衡统一终结 TLS，请人工核实其协议配置。"
+     },
+     {
+      "rule_id": "TLS-CIPHER-CONFIG",
+      "rule_name": "加密套件配置",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "配置项 ssl_ciphers 当前值：RC4-SHA:AES128-GCM-SHA256（命中禁用项：rc4）",
+      "advice": "建议套件仅保留 AEAD 算法（参考：ECDHE+AESGCM:ECDHE+CHACHA20），禁用 RC4/3DES/CBC 模式/匿名套件；推荐附加 !aNULL:!eNULL:!MD5:!3DES。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_cert_valid.pem",
+   "kind": "run_check_tls",
+   "result": {
+    "check_type": "encryption_tls",
+    "file_name": "tc_cert_valid.pem",
+    "file_hash": "b9e7d62ba3c820f7a251a91787a1350a3192c91e9fa15d9d39ab07c62645aebb",
+    "rule_set_names": [
+     "x509_certificate"
+    ],
+    "rule_set_version": "builtin-1.0.0",
+    "summary": {
+     "pass": 3,
+     "partial": 0,
+     "fail": 0,
+     "not_found": 0,
+     "error": 0,
+     "total": 3
+    },
+    "item_verdicts": {
+     "3-6-1-002": {
+      "verdict": "pass",
+      "rule_ids": [
+       "TLS-CERT-VALIDITY",
+       "TLS-CERT-SIGALG",
+       "TLS-CERT-KEYLEN"
+      ],
+      "details": [
+       "证书1（CN=test-valid） 有效期至 2035-01-01（剩余 2975 天）",
+       "证书1（CN=test-valid） 签名算法：sha256WithRSAEncryption",
+       "证书1（CN=test-valid） RSA 公钥 2048 位，满足安全基线"
+      ],
+      "advice": "",
+      "verdict_label": "符合",
+      "detail": "证书1（CN=test-valid） 有效期至 2035-01-01（剩余 2975 天）；证书1（CN=test-valid） 签名算法：sha256WithRSAEncryption；证书1（CN=test-valid） RSA 公钥 2048 位，满足安全基线"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "TLS-CERT-VALIDITY",
+      "rule_name": "证书有效期",
+      "item_code": "3-6-1-002",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "证书1（CN=test-valid） 有效期至 2035-01-01（剩余 2975 天）",
+      "advice": "证书过期将导致接口/站点无法建立可信加密连接；建议配置自动续期（如 ACME）并纳入有效期监控。"
+     },
+     {
+      "rule_id": "TLS-CERT-SIGALG",
+      "rule_name": "证书签名算法",
+      "item_code": "3-6-1-002",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "证书1（CN=test-valid） 签名算法：sha256WithRSAEncryption",
+      "advice": ""
+     },
+     {
+      "rule_id": "TLS-CERT-KEYLEN",
+      "rule_name": "证书公钥强度",
+      "item_code": "3-6-1-002",
+      "verdict": "pass",
+      "verdict_label": "符合",
+      "detail": "证书1（CN=test-valid） RSA 公钥 2048 位，满足安全基线",
+      "advice": ""
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_cert_weak.pem",
+   "kind": "run_check_tls",
+   "result": {
+    "check_type": "encryption_tls",
+    "file_name": "tc_cert_weak.pem",
+    "file_hash": "4205ab403612df262c471e68e559fa960a04f3e5937905278f63dbf4f8ba1517",
+    "rule_set_names": [
+     "x509_certificate"
+    ],
+    "rule_set_version": "builtin-1.0.0",
+    "summary": {
+     "pass": 0,
+     "partial": 0,
+     "fail": 3,
+     "not_found": 0,
+     "error": 0,
+     "total": 3
+    },
+    "item_verdicts": {
+     "3-6-1-002": {
+      "verdict": "fail",
+      "rule_ids": [
+       "TLS-CERT-VALIDITY",
+       "TLS-CERT-SIGALG",
+       "TLS-CERT-KEYLEN"
+      ],
+      "details": [
+       "证书1（CN=test-weak） 已于 2020-01-01 过期（过期 2504 天）",
+       "证书1（CN=test-weak） 签名算法：md5WithRSAEncryption（弱哈希，已不安全）",
+       "证书1（CN=test-weak） RSA 公钥 1024 位，低于 2048 位安全基线"
+      ],
+      "advice": "证书过期将导致接口/站点无法建立可信加密连接；建议配置自动续期（如 ACME）并纳入有效期监控。",
+      "verdict_label": "不符合",
+      "detail": "证书1（CN=test-weak） 已于 2020-01-01 过期（过期 2504 天）；证书1（CN=test-weak） 签名算法：md5WithRSAEncryption（弱哈希，已不安全）；证书1（CN=test-weak） RSA 公钥 1024 位，低于 2048 位安全基线"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "TLS-CERT-VALIDITY",
+      "rule_name": "证书有效期",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "证书1（CN=test-weak） 已于 2020-01-01 过期（过期 2504 天）",
+      "advice": "证书过期将导致接口/站点无法建立可信加密连接；建议配置自动续期（如 ACME）并纳入有效期监控。"
+     },
+     {
+      "rule_id": "TLS-CERT-SIGALG",
+      "rule_name": "证书签名算法",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "证书1（CN=test-weak） 签名算法：md5WithRSAEncryption（弱哈希，已不安全）",
+      "advice": "MD5/SHA1 签名已可被构造碰撞攻击，建议更换为 SHA256 及以上签名算法的证书。"
+     },
+     {
+      "rule_id": "TLS-CERT-KEYLEN",
+      "rule_name": "证书公钥强度",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "证书1（CN=test-weak） RSA 公钥 1024 位，低于 2048 位安全基线",
+      "advice": "建议 RSA≥2048 位（推荐 3072+）或 EC≥256 位（P-256 及以上）。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_handshake.txt",
+   "kind": "run_check_tls",
+   "result": {
+    "check_type": "encryption_tls",
+    "file_name": "tc_handshake.txt",
+    "file_hash": "8d6c09211bb8286884ca341c7c33f64e02a74a0f63e9917d45746faf7fd44404",
+    "rule_set_names": [
+     "tls_handshake"
+    ],
+    "rule_set_version": "builtin-1.0.0",
+    "summary": {
+     "pass": 0,
+     "partial": 0,
+     "fail": 2,
+     "not_found": 0,
+     "error": 1,
+     "total": 3
+    },
+    "item_verdicts": {
+     "3-6-1-002": {
+      "verdict": "error",
+      "rule_ids": [
+       "TLS-PARSE",
+       "TLS-PROTOCOL",
+       "TLS-CIPHER"
+      ],
+      "details": [
+       "第 1 张证书解析失败：不是 ASN.1 SEQUENCE（不是 X.509 证书），请人工核对",
+       "检测到弱协议协商：tlsv1.0（当前记录版本：tlsv1.0、tlsv1.2）",
+       "检测到弱加密套件特征（rc4）：RC4-SHA、ECDHE-RSA-AES256-GCM-SHA384"
+      ],
+      "advice": "DER 结构异常或为非证书文件；可用 openssl x509 -text 人工核对。",
+      "verdict_label": "核查异常",
+      "detail": "第 1 张证书解析失败：不是 ASN.1 SEQUENCE（不是 X.509 证书），请人工核对；检测到弱协议协商：tlsv1.0（当前记录版本：tlsv1.0、tlsv1.2）；检测到弱加密套件特征（rc4）：RC4-SHA、ECDHE-RSA-AES256-GCM-SHA384"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "TLS-PARSE",
+      "rule_name": "证书解析",
+      "item_code": "3-6-1-002",
+      "verdict": "error",
+      "verdict_label": "核查异常",
+      "detail": "第 1 张证书解析失败：不是 ASN.1 SEQUENCE（不是 X.509 证书），请人工核对",
+      "advice": "DER 结构异常或为非证书文件；可用 openssl x509 -text 人工核对。"
+     },
+     {
+      "rule_id": "TLS-PROTOCOL",
+      "rule_name": "传输协议版本",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "检测到弱协议协商：tlsv1.0（当前记录版本：tlsv1.0、tlsv1.2）",
+      "advice": "SSLv3/TLS1.0/TLS1.1 存在已知攻击（POODLE 等），建议服务端禁用旧版本协议，仅保留 TLS1.2+（推荐 TLS1.3）。"
+     },
+     {
+      "rule_id": "TLS-CIPHER",
+      "rule_name": "加密套件强度",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "检测到弱加密套件特征（rc4）：RC4-SHA、ECDHE-RSA-AES256-GCM-SHA384",
+      "advice": "建议套件配置仅保留 AEAD 算法（AES-GCM / CHACHA20-POLY1305），禁用 RC4/3DES/CBC-SHA1/NULL/EXPORT。"
+     }
+    ],
+    "file_error": ""
+   }
+  },
+  {
+   "file": "tc_x509_text.txt",
+   "kind": "run_check_tls",
+   "result": {
+    "check_type": "encryption_tls",
+    "file_name": "tc_x509_text.txt",
+    "file_hash": "2be5984dea08b9ae84dbc9741c379fdd62e2ba5d492e174846871c0ba06f9266",
+    "rule_set_names": [
+     "x509_text"
+    ],
+    "rule_set_version": "builtin-1.0.0",
+    "summary": {
+     "pass": 0,
+     "partial": 0,
+     "fail": 2,
+     "not_found": 1,
+     "error": 1,
+     "total": 4
+    },
+    "item_verdicts": {
+     "3-6-1-002": {
+      "verdict": "error",
+      "rule_ids": [
+       "TLS-PARSE",
+       "TLS-CERT-VALIDITY",
+       "TLS-CERT-SIGALG",
+       "TLS-CERT-KEYLEN"
+      ],
+      "details": [
+       "第 1 张证书解析失败：不是 ASN.1 SEQUENCE（不是 X.509 证书），请人工核对",
+       "证书 未解析出有效期，请人工核对",
+       "证书 签名算法：md5WithRSAEncryption（弱哈希，已不安全）",
+       "证书 RSA 公钥 1024 位，低于 2048 位安全基线"
+      ],
+      "advice": "DER 结构异常或为非证书文件；可用 openssl x509 -text 人工核对。",
+      "verdict_label": "核查异常",
+      "detail": "第 1 张证书解析失败：不是 ASN.1 SEQUENCE（不是 X.509 证书），请人工核对；证书 未解析出有效期，请人工核对；证书 签名算法：md5WithRSAEncryption（弱哈希，已不安全）；证书 RSA 公钥 1024 位，低于 2048 位安全基线"
+     }
+    },
+    "findings": [
+     {
+      "rule_id": "TLS-PARSE",
+      "rule_name": "证书解析",
+      "item_code": "3-6-1-002",
+      "verdict": "error",
+      "verdict_label": "核查异常",
+      "detail": "第 1 张证书解析失败：不是 ASN.1 SEQUENCE（不是 X.509 证书），请人工核对",
+      "advice": "DER 结构异常或为非证书文件；可用 openssl x509 -text 人工核对。"
+     },
+     {
+      "rule_id": "TLS-CERT-VALIDITY",
+      "rule_name": "证书有效期",
+      "item_code": "3-6-1-002",
+      "verdict": "not_found",
+      "verdict_label": "需人工核查",
+      "detail": "证书 未解析出有效期，请人工核对",
+      "advice": "请人工核对证书有效期限。"
+     },
+     {
+      "rule_id": "TLS-CERT-SIGALG",
+      "rule_name": "证书签名算法",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "证书 签名算法：md5WithRSAEncryption（弱哈希，已不安全）",
+      "advice": "MD5/SHA1 签名已可被构造碰撞攻击，建议更换为 SHA256 及以上签名算法的证书。"
+     },
+     {
+      "rule_id": "TLS-CERT-KEYLEN",
+      "rule_name": "证书公钥强度",
+      "item_code": "3-6-1-002",
+      "verdict": "fail",
+      "verdict_label": "不符合",
+      "detail": "证书 RSA 公钥 1024 位，低于 2048 位安全基线",
+      "advice": "建议 RSA≥2048 位（推荐 3072+）或 EC≥256 位（P-256 及以上）。"
+     }
+    ],
+    "file_error": ""
+   }
+  }
+ ]
+}

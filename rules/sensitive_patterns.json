@@ -1,0 +1,45 @@
+{
+ "_readme": "A5 敏感数据识别模式（增量扩展文件）。内置模式：身份证（GB11643 校验位）、手机号、银行卡（Luhn 校验），定义见 sensitive_scanner.py。本文件用于：①同 id 覆盖内置模式（如调整 enable/阈值）；②追加新模式。pattern 为 Python 正则；validator 可选 idcard/luhn；enable=false 表示停用。修改后建议运行 python test_tech_check.py 验证。",
+ "patterns": [
+  {
+   "id": "SENS-EMAIL",
+   "name": "电子邮箱地址",
+   "item_code": "3-5-1-002",
+   "pattern": "(?<![\\w.])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}(?![\\w.])",
+   "validator": null,
+   "masked_prefix": 2,
+   "masked_suffix": 8,
+   "enable": false,
+   "_note": "邮箱误报与噪音较高，默认停用；评估涉及个人信息流通场景时手工启用"
+  },
+  {
+   "id": "SENS-PASSPORT",
+   "name": "中国护照号",
+   "item_code": "3-4-1-003",
+   "pattern": "[EeGgKkPpSsHhDd][0-9]{8}",
+   "validator": "",
+   "masked_prefix": 1,
+   "masked_suffix": 3
+  },
+  {
+   "id": "SENS-USCC",
+   "name": "统一社会信用代码",
+   "item_code": "3-4-1-003",
+   "pattern": "[0-9A-HJ-NPQRTUWXY]{2}\\d{6}[0-9A-HJ-NPQRTUWXY]{10}",
+   "validator": "uscc",
+   "masked_prefix": 4,
+   "masked_suffix": 4
+  },
+  {
+   "id": "SENS-HIGHENTROPY",
+   "name": "高熵密钥串（疑似凭据）",
+   "item_code": "3-4-1-003",
+   "pattern": "[A-Za-z0-9+/=_-]{32,}",
+   "validator": "high_entropy",
+   "masked_prefix": 4,
+   "masked_suffix": 4
+  }
+ ],
+ "version": "1.2.0",
+ "updated_at": "2026-12-04"
+}

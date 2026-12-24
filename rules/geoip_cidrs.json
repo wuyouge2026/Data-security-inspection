@@ -1,0 +1,16 @@
+{
+  "_comment": "数据出境分析 CIDR→区域种子表（N3）。仅示例公共网段；正式评估请替换为客户出口清单或完整 GeoIP 库导出的 CIDR 列表。字段：cidr / region / org",
+  "entries": [
+    {"cidr": "8.8.8.0/24", "region": "US", "org": "Google DNS"},
+    {"cidr": "13.107.0.0/16", "region": "US", "org": "Microsoft"},
+    {"cidr": "52.0.0.0/8", "region": "US", "org": "AWS US"},
+    {"cidr": "104.16.0.0/12", "region": "US", "org": "Cloudflare"},
+    {"cidr": "142.250.0.0/15", "region": "US", "org": "Google"},
+    {"cidr": "157.240.0.0/16", "region": "US", "org": "Meta"},
+    {"cidr": "31.13.64.0/18", "region": "US", "org": "Meta"},
+    {"cidr": "13.124.0.0/16", "region": "KR", "org": "AWS KR"},
+    {"cidr": "52.74.0.0/16", "region": "SG", "org": "AWS SG"},
+    {"cidr": "18.138.0.0/15", "region": "SG", "org": "AWS SG"},
+    {"cidr": "203.104.0.0/16", "region": "JP", "org": "JP 示例段"}
+  ]
+}

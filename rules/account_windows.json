@@ -1,0 +1,32 @@
+{
+  "_readme": "A2 Windows 本地账号核查规则。取证格式：PowerShell Get-LocalUser | Export-Csv 导出的账号清单 CSV。PasswordExpires 列为空表示口令永不过期。",
+  "rule_set": "windows_accounts_csv",
+  "check_type": "account_privilege",
+  "version": "1.1.0",
+  "parser_type": "csv_table",
+  "file_patterns": [
+    ".csv",
+    ".tsv"
+  ],
+  "content_patterns": [
+    "\\b(username|name)\\b.*(passwordexpires|password expires|enabled)"
+  ],
+  "applies_to_items": [
+    "3-2-2-002",
+    "3-2-1-001"
+  ],
+  "rules": [
+    {
+      "id": "ACC-WIN-PWD-NEVER-EXPIRE",
+      "type": "table_rows",
+      "name": "口令永不过期账号",
+      "item_code": "3-2-2-002",
+      "row_condition": {
+        "passwordexpires": "__empty__"
+      },
+      "hit_verdict": "partial",
+      "advice": "以下账号口令永不过期，建议纳入口令定期更换策略；服务账号确需不过期时，请人工核实并说明管理补偿措施。"
+    }
+  ],
+  "updated_at": "2026-11-13"
+}

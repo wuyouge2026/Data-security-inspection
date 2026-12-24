@@ -1,0 +1,253 @@
+// Package crypto 提供 DSRA 证据加密（DSRA-ENC1 字节级兼容）与口令哈希。
+//
+// DSRA-ENC1 格式（与 Python 版 utils.EvidenceFileUtil 逐字节兼容）：
+//
+//	落盘负载 = b"DSRA-ENC1:" (10 字节魔术头) + 16 字节 IV + AES-256-CBC 密文
+//	密钥     = PBKDF2-HMAC-SHA1(password, salt=b"DSRA_SALT_VALUE", 100000 次, 32 字节)
+//	           （Python 侧 Crypto.Protocol.KDF.PBKDF2 默认 PRF 为 HMAC-SHA1）
+//	填充     = PKCS#7（AES 块大小 16）
+//
+// 兼容要求（开发方案 3.2）：Python 版生成的证据文件必须可被本包解密；
+// 密码默认取 config.DB_ENCRYPTION_KEY = "dsra_encryption_key"。
+package crypto
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/sha1"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/crypto/bcrypt"
+	"golang.org/x/crypto/pbkdf2"
+)
+
+// Magic 是 DSRA-ENC1 落盘文件魔术头。
+const Magic = "DSRA-ENC1:"
+
+// saltDefault 与 Python 版 EncryptionUtil.generate_key 的固定盐一致
+// （仅用于历史文件兼容派生，新写入不再使用）。
+const saltDefault = "DSRA_SALT_VALUE"
+
+// DefaultKeyPassword 与 Python 版 config.DB_ENCRYPTION_KEY 默认值一致
+// （仅用于历史文件兼容派生，新写入不再使用）。
+const DefaultKeyPassword = "dsra_encryption_key"
+
+const (
+	blockSize  = aes.BlockSize // 16
+	pbkdf2Iter = 100000
+	pbkdf2Len  = 32
+)
+
+// DeriveKey 从口令派生 32 字节 AES-256 密钥（PBKDF2-HMAC-SHA1，与 Python 版一致）。
+// 仅用于历史文件兼容派生（legacyFiles）。
+func DeriveKey(password string) []byte {
+	// nolint:staticcheck —— 必须与 Python 版 PyCryptodome PBKDF2 默认 PRF(HMAC-SHA1) 保持字节级兼容
+	return pbkdf2.Key([]byte(password), []byte(saltDefault), pbkdf2Iter, pbkdf2Len, sha1.New)
+}
+
+// DeriveDefaultKey 使用默认口令派生密钥（仅历史文件兼容派生；新写入禁止使用）。
+func DeriveDefaultKey() []byte { return DeriveKey(DefaultKeyPassword) }
+
+// ---------------------------------------------------------------------------
+// 随机数据密钥（审计修复 #1：证据加密密钥不再硬编码）
+//
+// 首次需要时生成 32 字节 CSPRNG 密钥，落盘到 data/evidence/.evidence_key
+// （0600，Windows 下继承用户目录 ACL 保护）；密文与密钥同目录但密钥为隐藏文件，
+// 部署环境配合磁盘加密（BitLocker/EFS）形成双重控制。
+// 历史文件（Python 版或旧 Go 版写入的 DSRA-ENC1 / 明文）继续用默认口令派生读取。
+// ---------------------------------------------------------------------------
+
+// dataKeyFileLen 随机密钥长度（AES-256）。
+const dataKeyFileLen = 32
+
+// GenerateDataKey 生成 32 字节随机密钥（crypto/rand）。
+func GenerateDataKey() ([]byte, error) {
+	k := make([]byte, dataKeyFileLen)
+	if _, err := rand.Read(k); err != nil {
+		return nil, fmt.Errorf("生成证据加密密钥失败: %w", err)
+	}
+	return k, nil
+}
+
+// LoadOrCreateDataKey 加载（或首次创建）数据密钥文件。
+// keyPath 为空时使用默认路径 data/evidence/.evidence_key（调用方 cwd 已锚定 data 上级）。
+func LoadOrCreateDataKey(keyPath string) ([]byte, error) {
+	if keyPath == "" {
+		keyPath = filepath.Join("data", "evidence", ".evidence_key")
+	}
+	if k, err := os.ReadFile(keyPath); err == nil && len(k) == dataKeyFileLen {
+		return k, nil
+	}
+	k, err := GenerateDataKey()
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(keyPath, k, 0o600); err != nil {
+		return nil, fmt.Errorf("保存证据加密密钥失败: %w", err)
+	}
+	return k, nil
+}
+
+// IsLegacyPayload 判断负载是否为历史默认口令加密（魔术头 + 可被默认密钥解出 PKCS#7）。
+// 判定失败不视为错误——交给调用方按当前密钥重试。
+func IsLegacyPayload(payload, currentKey []byte) bool {
+	if !strings.HasPrefix(string(payload), Magic) {
+		return false // 明文历史文件，与密钥无关
+	}
+	if _, err := OpenFilePayload(payload, currentKey); err == nil {
+		return false // 当前密钥可解，非历史负载
+	}
+	_, err := OpenFilePayload(payload, DeriveDefaultKey())
+	return err == nil
+}
+
+// pkcs7Pad / pkcs7Unpad 与 Python Crypto.Util.Padding.pad/unpad 一致。
+func pkcs7Pad(data []byte, bs int) []byte {
+	padLen := bs - len(data)%bs
+	pad := bytes.Repeat([]byte{byte(padLen)}, padLen)
+	return append(data, pad...)
+}
+
+func pkcs7Unpad(data []byte, bs int) ([]byte, error) {
+	if len(data) == 0 || len(data)%bs != 0 {
+		return nil, errors.New("pkcs7: invalid ciphertext length")
+	}
+	padLen := int(data[len(data)-1])
+	if padLen < 1 || padLen > bs {
+		return nil, errors.New("pkcs7: invalid padding length")
+	}
+	for _, b := range data[len(data)-padLen:] {
+		if int(b) != padLen {
+			return nil, errors.New("pkcs7: invalid padding bytes")
+		}
+	}
+	return data[:len(data)-padLen], nil
+}
+
+// EncryptBytes 返回 16 字节 IV + AES-256-CBC 密文（对齐 Python EncryptionUtil.encrypt_bytes）。
+func EncryptBytes(plain, key []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, fmt.Errorf("aes-256 key must be 32 bytes, got %d", len(key))
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	iv := make([]byte, blockSize)
+	if _, err := rand.Read(iv); err != nil {
+		return nil, fmt.Errorf("read iv: %w", err)
+	}
+	ct := make([]byte, len(pkcs7Pad(plain, blockSize)))
+	mode := cipher.NewCBCEncrypter(block, iv)
+	mode.CryptBlocks(ct, pkcs7Pad(plain, blockSize))
+	return append(iv, ct...), nil
+}
+
+// DecryptBytes 解密 16 字节 IV + AES-256-CBC 密文（对齐 Python decrypt_bytes）。
+func DecryptBytes(payload, key []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, fmt.Errorf("aes-256 key must be 32 bytes, got %d", len(key))
+	}
+	if len(payload) < blockSize || len(payload)%blockSize != 0 {
+		return nil, errors.New("enc1: invalid payload length")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	iv, ct := payload[:blockSize], payload[blockSize:]
+	pt := make([]byte, len(ct))
+	mode := cipher.NewCBCDecrypter(block, iv)
+	mode.CryptBlocks(pt, ct)
+	return pkcs7Unpad(pt, blockSize)
+}
+
+// SealFilePayload 生成含魔术头的落盘负载（对齐 EvidenceFileUtil.encrypt_file_to）。
+func SealFilePayload(plain, key []byte) ([]byte, error) {
+	body, err := EncryptBytes(plain, key)
+	if err != nil {
+		return nil, err
+	}
+	return append([]byte(Magic), body...), nil
+}
+
+// OpenFilePayload 解密含魔术头的负载；不含魔术头时报错（对齐 decrypt_payload 语义）。
+func OpenFilePayload(payload, key []byte) ([]byte, error) {
+	if !strings.HasPrefix(string(payload), Magic) {
+		return nil, errors.New("不是本工具加密的证据文件")
+	}
+	return DecryptBytes(payload[len(Magic):], key)
+}
+
+// IsEncryptedFile 判断文件是否为 DSRA-ENC1 加密文件。
+func IsEncryptedFile(path string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) < len(Magic) {
+		return false
+	}
+	return string(data[:len(Magic)]) == Magic
+}
+
+// ReadEncryptedFile 读取并解密证据文件；历史明文文件原样返回（兼容语义）。
+func ReadEncryptedFile(path string, key []byte) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(string(data), Magic) {
+		return data, nil // 历史明文兼容
+	}
+	return OpenFilePayload(data, key)
+}
+
+// ReadEncryptedFileCompat 双密钥兼容读取：先试当前随机密钥，失败且为历史默认口令
+// 负载时回退默认派生密钥（Python 版/旧 Go 版文件），明文原样返回。
+func ReadEncryptedFileCompat(path string, currentKey []byte) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(string(data), Magic) {
+		return data, nil // 历史明文兼容
+	}
+	if plain, err := OpenFilePayload(data, currentKey); err == nil {
+		return plain, nil
+	}
+	if IsLegacyPayload(data, currentKey) {
+		return OpenFilePayload(data, DeriveDefaultKey())
+	}
+	// 两种密钥均失败：返回当前密钥的错误（更贴近现状）
+	return OpenFilePayload(data, currentKey)
+}
+
+// WriteEncryptedFile 以 DSRA-ENC1 格式写文件。
+func WriteEncryptedFile(path string, plain, key []byte) error {
+	payload, err := SealFilePayload(plain, key)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, payload, 0o600)
+}
+
+// HashPassword 生成 bcrypt 哈希（cost 12，与 Python bcrypt.gensalt() 默认一致）。
+func HashPassword(password string) (string, error) {
+	h, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	if err != nil {
+		return "", err
+	}
+	return string(h), nil
+}
+
+// VerifyPassword 校验口令（兼容 Python 版任意 cost 的既有哈希）。
+func VerifyPassword(password, hashed string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(hashed), []byte(password)) == nil
+}

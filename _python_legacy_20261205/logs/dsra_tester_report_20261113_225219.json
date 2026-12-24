@@ -1,0 +1,407 @@
+{
+  "target": "dsra_software (py版)",
+  "finished_at": "2026-11-13 22:52:19",
+  "elapsed_seconds": 12.58,
+  "summary": {
+    "total": 55,
+    "passed": 55,
+    "failed": 0
+  },
+  "categories": {
+    "environment": 0.5728505000006407,
+    "gui": 3.872196000003896,
+    "database": 3.0834938999978476,
+    "auth": 1.3880729999946197,
+    "risk": 0.6636668999999529,
+    "flow": 0.7349757999982103,
+    "report": 1.0970805000033579,
+    "tools": 1.1514566000041668
+  },
+  "results": [
+    {
+      "category": "environment",
+      "name": "Python >= 3.9",
+      "passed": true,
+      "detail": "3.12.9",
+      "duration_ms": 0
+    },
+    {
+      "category": "environment",
+      "name": "依赖包可导入（8 项）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "environment",
+      "name": "config.VERSION 非空",
+      "passed": true,
+      "detail": "v1.1.0",
+      "duration_ms": 0
+    },
+    {
+      "category": "environment",
+      "name": "核心源文件齐全（7 项）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "gui",
+      "name": "QApplication 未预存在（可安全委托）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "gui",
+      "name": "GUI 冒烟套件全部通过（16 项检查）",
+      "passed": true,
+      "detail": "退出码=0",
+      "duration_ms": 0
+    },
+    {
+      "category": "gui",
+      "name": "  ↳ SMOKE RESULT: PASS=16 FAIL=0",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "DatabaseManager 创建（临时库）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "WAL 日志模式",
+      "passed": true,
+      "detail": "mode=wal",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "核心表数量 >= 20（设计 25 张）",
+      "passed": true,
+      "detail": "实际 37 张",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "默认管理员创建且首次登录强制改密",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "改密闭环：旧密码错→拒绝 / 弱口令→拒绝 / 正常→成功",
+      "passed": true,
+      "detail": "弱口令提示: 密码长度不能少于8位",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "改密成功后清除强制改密标记",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "连续 5 次失败触发锁定（含剩余分钟提示）",
+      "passed": true,
+      "detail": "账号已锁定（连续失败 5 次），请约 5 分钟后再试",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "失败清零后解除锁定",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "加密备份生成",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "备份为加密格式（DSRA-ENC2）",
+      "passed": true,
+      "detail": "header=b'DSRA-ENC2'",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "备份深层校验（明文备份临时副本还原验证）",
+      "passed": true,
+      "detail": "format=sqlite, issues=[]",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "恢复往返：恢复后测试标记被还原清除",
+      "passed": true,
+      "detail": "残留 0 条",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "启动自动备份（O18）执行无异常",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "日志哈希链写入后全链校验通过",
+      "passed": true,
+      "detail": "checked=2",
+      "duration_ms": 0
+    },
+    {
+      "category": "database",
+      "name": "日志篡改被哈希链检出",
+      "passed": true,
+      "detail": "broken=[1]",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "bcrypt 哈希可验证（正确/错误口令）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "密码复杂度校验（弱拒绝/强通过）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "密钥生成（AES-256 → 32 字节）",
+      "passed": true,
+      "detail": "len=32",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "字符串加解密往返",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "字节流加解密往返",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "错误密钥解密被拒绝（异常）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "密文篡改解密被拒绝（异常）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "凭据保险库往返（密文不等于明文）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "证据文件加密落盘且被识别为加密",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "auth",
+      "name": "证据文件解密还原一致",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "乘积法得分边界（1/25）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "越界/非数值输入自动钳制",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "默认阈值分级（>=15 高 / >=6 中 / 其余低）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "自定义阈值生效（12 分按 15/10 阈值判中）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "assess_risk 一步评定（得分, 等级）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "数据库层委托与引擎一致",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "标准 9.3 矩阵抽查（重大/高/轻微/中）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "定性评价三元组（危害名/可能性名/等级）",
+      "passed": true,
+      "detail": "('很高', '高', '重大')",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "标准矩阵越界钳制 → 重大",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "risk",
+      "name": "阈值加载（默认 15/6）",
+      "passed": true,
+      "detail": "(15, 6)",
+      "duration_ms": 0
+    },
+    {
+      "category": "flow",
+      "name": "项目/团队/风险/分析记录入库",
+      "passed": true,
+      "detail": "project_id=1, risk_id=1",
+      "duration_ms": 0
+    },
+    {
+      "category": "flow",
+      "name": "风险得分由引擎统一计算（4×3=12）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "flow",
+      "name": "调研访谈题库已内置加载",
+      "passed": true,
+      "detail": "169 项",
+      "duration_ms": 0
+    },
+    {
+      "category": "flow",
+      "name": "访谈结果保存并可回查",
+      "passed": true,
+      "detail": "回查 1 条",
+      "duration_ms": 0
+    },
+    {
+      "category": "flow",
+      "name": "风险分析记录经 risk_id 关联风险",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "report",
+      "name": "QApplication 就绪（复用或新建）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "report",
+      "name": "报告组件加载数据（load_report_data）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "report",
+      "name": "Word 报告生成且含项目/风险/等级内容",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "report",
+      "name": "PDF 报告生成（%PDF- 头）",
+      "passed": true,
+      "detail": "head=b'%PDF-'",
+      "duration_ms": 0
+    },
+    {
+      "category": "tools",
+      "name": "威胁引擎 Log4j 载荷检出",
+      "passed": true,
+      "detail": "1 条命中",
+      "duration_ms": 0
+    },
+    {
+      "category": "tools",
+      "name": "ZipCrypto 加密交付包（正确口令校验/错误口令拒绝）",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    },
+    {
+      "category": "tools",
+      "name": "规则包签名-验签通过",
+      "passed": true,
+      "detail": "errors=[]",
+      "duration_ms": 0
+    },
+    {
+      "category": "tools",
+      "name": "规则包篡改被验签拒绝",
+      "passed": true,
+      "detail": "",
+      "duration_ms": 0
+    }
+  ]
+}

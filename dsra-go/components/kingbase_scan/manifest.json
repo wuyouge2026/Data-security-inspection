@@ -1,0 +1,11 @@
+{
+ "name": "kingbase_scan",
+ "version": "1.0.0",
+ "protocol": "stdio-json-v1",
+ "binary": "kingbase_scan.exe",
+ "capabilities": [
+  "kingbase_weak_password",
+  "kingbase_version_probe"
+ ],
+ "_note": "金仓（KingbaseES）直连检测：复用 PG 协议（默认端口 54321），真实登录 + SELECT version() 只读。"
+}

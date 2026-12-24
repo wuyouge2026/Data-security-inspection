@@ -1,0 +1,10 @@
+{
+  "_readme": "威胁检测窗口阈值（可被 tools/策略覆盖）；window_seconds 为滑动窗口秒数",
+  "version": "1.0.0",
+  "updated_at": "2026-11-13",
+  "window_seconds": 60,
+  "port_scan_distinct_ports": 20,
+  "ddos_event_threshold": 100,
+  "ddos_source_threshold": 10,
+  "brute_force_threshold": 5
+}

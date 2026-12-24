@@ -1,0 +1,218 @@
+/* style.css —— 设计系统对齐 Python ui/ui_styles.py（奇安信官网设计语言）。
+   令牌单一事实源：ui_styles.py COLORS / RISK_COLORS / SPACING / RADIUS / CONTROL。
+   布局骨架（220px 白底侧边栏 + 左色条导航 + 顶栏 + 内容区）与 Python 主窗口一致。 */
+
+:root {
+  /* ---- 品牌主色（奇安信蓝 #0032B4 家族）---- */
+  --primary: #0032B4;
+  --primary-hover: #002B9B;
+  --primary-pressed: #002585;
+  --primary-light: #D9E2F7;   /* 表格选中/菜单悬停 */
+  --primary-lighter: #EFF3FF; /* 导航选中/徽章底/输入焦点 */
+  --primary-bright: #2550DC;  /* 登录页渐变终点 */
+
+  /* ---- 功能色（语义）---- */
+  --success: #047857;
+  --success-hover: #065F46;
+  --success-light: #ECFDF5;
+  --danger: #DC2626;
+  --danger-hover: #B91C1C;
+  --danger-light: #FEF2F2;
+  --warning: #D97706;
+  --warning-hover: #B45309;
+  --warning-light: #FFFBEB;
+  --info: #1F85DF;
+  --info-light: #E6F1FB;
+  --accent: #FFCD00;          /* 官网品牌黄（图表/第三强调填充） */
+  --accent-light: #FFF7DB;
+
+  /* ---- 侧边栏（浅色导航，白底头部）---- */
+  --sidebar-bg: #FFFFFF;
+  --sidebar-hover: #F2F4F8;
+  --sidebar-border: #E0E0E1;
+  --sidebar-text: #4E4E4E;
+  --sidebar-muted: #ADADAD;
+
+  /* ---- 中性色（官网纯灰系）---- */
+  --gray: #ADADAD;
+  --gray-light: #C9CDD1;
+  --light: #F2F4F8;
+  --subtle: #F7F8FA;
+  --bg: #F2F4F8;
+  --card: #FFFFFF;
+
+  /* ---- 文字三级 ---- */
+  --text-primary: #1D1D1D;
+  --text-secondary: #4E4E4E;
+  --text-muted: #ADADAD;
+
+  /* ---- 边框与交互态 ---- */
+  --border: #E0E0E1;
+  --border-strong: #C9CDD1;
+  --hover-bg: #EFF3FF;
+
+  /* ---- 风险等级语义色（RISK_COLORS：fg/border/chart）---- */
+  --risk-critical-fg: #7F1D1D; --risk-critical-bg: #FECACA; --risk-critical-border: #FCA5A5; --risk-critical-chart: #B91C1C;
+  --risk-high-fg: #B91C1C;     --risk-high-bg: #FEE2E2;     --risk-high-border: #FECACA;     --risk-high-chart: #EF4444;
+  --risk-medium-fg: #92400E;   --risk-medium-bg: #FEF3C7;   --risk-medium-border: #FDE68A;   --risk-medium-chart: #F59E0B;
+  --risk-low-fg: #047857;      --risk-low-bg: #D1FAE5;      --risk-low-border: #A7F3D0;      --risk-low-chart: #10B981;
+  --risk-minor-fg: #4E4E4E;    --risk-minor-bg: #F2F4F8;    --risk-minor-border: #E0E0E1;    --risk-minor-chart: #ADADAD;
+
+  /* ---- 间距 / 圆角 / 控件（CONTROL 规格）---- */
+  --sp-xs: 4px; --sp-sm: 8px; --sp-md: 12px; --sp-lg: 16px; --sp-xl: 24px;
+  --radius-sm: 4px; --radius-md: 6px; --radius-lg: 8px; --radius-xl: 12px;
+  --ctl-h: 36px; --ctl-h-sm: 26px; --ctl-font: 13px;
+
+  --text: var(--text-primary);
+  --accent-b: var(--primary); /* 兼容旧引用名 */
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", sans-serif;
+  background: var(--bg);
+  color: var(--text-primary);
+  min-height: 100vh;
+}
+
+.page-head { display: flex; align-items: baseline; gap: 14px; margin-bottom: 18px; }
+.page-head h1 { font-size: 20px; color: var(--text-primary); }
+
+.card {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 18px 22px; margin-bottom: 16px;
+  box-shadow: 0 1px 2px rgba(29, 29, 29, 0.04);
+}
+.card h3 { color: var(--primary); font-size: 14px; margin-bottom: 12px; }
+.card.muted { color: var(--text-secondary); }
+.card p { line-height: 1.7; font-size: 13px; color: var(--text-secondary); }
+.card h4 { color: var(--text-secondary); font-size: 13px; margin: 10px 0 6px; }
+
+.cards { display: flex; gap: 14px; margin-bottom: 16px; }
+.stat {
+  flex: 1; background: var(--card); border: 1px solid var(--border);
+  border-radius: var(--radius-lg); padding: 16px 20px;
+}
+.stat .k { color: var(--text-muted); font-size: 12px; margin-bottom: 6px; }
+.stat .v { font-size: 22px; font-weight: 700; color: var(--text-primary); }
+.stat .v.small { font-size: 14px; font-weight: 400; }
+
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
+th, td { border-bottom: 1px solid var(--border); padding: 8px 10px; text-align: left; color: var(--text-secondary); }
+th { color: var(--text-secondary); font-weight: 600; font-size: 12px; background: var(--subtle); }
+tbody tr:hover { background: var(--primary-lighter); }
+tbody tr.row-selected, tbody tr.selected { background: var(--primary-light); }
+
+input, select, textarea {
+  background: var(--white, #fff); border: 1px solid var(--border-strong); color: var(--text-primary);
+  padding: 8px 12px; border-radius: var(--radius-md); font-size: var(--ctl-font); outline: none;
+  font-family: inherit; min-height: var(--ctl-h);
+}
+input:focus, select:focus, textarea:focus { border-color: var(--primary); background: var(--primary-lighter); }
+textarea { width: 100%; margin-top: 8px; resize: vertical; }
+
+.grid { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 10px; margin: 8px 0; }
+.grid.five { grid-template-columns: 1fr 1fr 1fr 1fr 1fr auto; }
+.grid input, .grid select { width: 100%; }
+.row { display: flex; gap: 10px; align-items: center; margin-top: 12px; }
+
+button {
+  background: var(--light); color: var(--text-secondary); border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md); padding: 8px 16px; cursor: pointer; font-size: var(--ctl-font);
+  white-space: nowrap; min-height: var(--ctl-h);
+}
+button:hover { background: var(--primary-lighter); border-color: var(--primary); color: var(--primary); }
+button.primary {
+  background: var(--primary); color: #ffffff; font-weight: 600; border-color: var(--primary);
+}
+button.primary:hover { background: var(--primary-hover); color: #ffffff; }
+button.primary:active { background: var(--primary-pressed); }
+button.danger { background: var(--danger); color: #ffffff; border-color: var(--danger); }
+button.danger:hover { background: var(--danger-hover); }
+button.ghost { background: transparent; border: 1px solid var(--border-strong); color: var(--text-secondary); }
+button.mini { padding: 4px 10px; min-height: var(--ctl-h-sm); font-size: 12px; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+a { color: var(--primary); cursor: pointer; text-decoration: none; margin-right: 10px; font-size: 13px; }
+a:hover { color: var(--primary-hover); }
+a.danger { color: var(--danger); }
+.ok-link { color: var(--success); }
+
+/* ---- 判定五态徽章（verdict，语义对齐 ui_styles.risk_badge_style 家族）---- */
+.badge { padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 600; }
+.b-pass   { background: var(--success-light); color: var(--success); border: 1px solid #A7F3D0; }
+.b-partial{ background: var(--warning-light); color: var(--warning); border: 1px solid #FDE68A; }
+.b-fail   { background: var(--danger-light); color: var(--danger); border: 1px solid #FECACA; }
+.b-nf     { background: var(--info-light); color: var(--info); border: 1px solid #BAE6FD; }
+.b-err    { background: var(--danger-light); color: var(--danger); border: 1px solid #FECACA; }
+
+/* ---- 风险等级五级徽章（RISK_COLORS 口径：fg/bg/border）---- */
+.risk-badge { display: inline-block; padding: 2px 12px; border-radius: 20px; font-size: 12px; font-weight: 700; }
+.risk-critical { background: var(--risk-critical-bg); color: var(--risk-critical-fg); border: 1px solid var(--risk-critical-border); }
+.risk-high     { background: var(--risk-high-bg);     color: var(--risk-high-fg);     border: 1px solid var(--risk-high-border); }
+.risk-medium   { background: var(--risk-medium-bg);   color: var(--risk-medium-fg);   border: 1px solid var(--risk-medium-border); }
+.risk-low      { background: var(--risk-low-bg);      color: var(--risk-low-fg);      border: 1px solid var(--risk-low-border); }
+.risk-minor    { background: var(--risk-minor-bg);    color: var(--risk-minor-fg);    border: 1px solid var(--risk-minor-border); }
+.risk-none     { background: var(--risk-minor-bg);    color: var(--risk-minor-fg);    border: 1px solid var(--risk-minor-border); }
+
+/* ---- 判定等级文本（Risk.vue .lv 接入五级语义色）---- */
+.lv.risk-critical { font-size: 18px; }
+.lv.risk-high     { font-size: 18px; }
+.lv.risk-medium   { font-size: 18px; }
+.lv.risk-low      { font-size: 18px; }
+.lv.risk-minor    { font-size: 18px; }
+
+.cats { display: flex; flex-wrap: wrap; gap: 8px; }
+.cat {
+  padding: 6px 14px; background: var(--card); border: 1px solid var(--border-strong);
+  border-radius: 20px; font-size: 12px; color: var(--text-secondary); cursor: pointer;
+}
+.cat.on { border-color: var(--primary); color: var(--primary); background: var(--primary-lighter); }
+
+.proj-row {
+  padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  margin-bottom: 8px; cursor: pointer; display: flex; gap: 14px; align-items: center;
+}
+.proj-row:hover { background: var(--subtle); }
+.proj-row.sel { border-color: var(--primary); background: var(--primary-lighter); }
+.proj-row .dim { color: var(--text-muted); font-size: 12px; }
+
+.tabs { display: flex; gap: 4px; margin-bottom: 14px; }
+.tab {
+  padding: 9px 22px; background: var(--light); color: var(--text-secondary);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0; cursor: pointer; font-size: 13px;
+}
+.tab.on { color: var(--primary); background: var(--card); border-bottom: 2px solid var(--primary); }
+
+.outcome {
+  background: var(--subtle); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 14px 18px; margin-top: 10px; display: flex; flex-direction: column; gap: 6px;
+}
+.outcome .k { color: var(--text-muted); font-size: 12px; margin-right: 8px; }
+.outcome b { color: var(--primary); font-size: 16px; }
+
+.ok { color: var(--success); font-size: 13px; margin-top: 8px; }
+.err { color: var(--danger); font-size: 13px; margin-top: 8px; }
+.empty { color: var(--text-muted); font-size: 13px; }
+.dim { color: var(--text-secondary); font-size: 12px; }
+.dim.warn { color: var(--warning); }
+.mono { font-family: Consolas, monospace; }
+.small { font-size: 11px; }
+.detail { font-size: 12px; color: var(--text-secondary); line-height: 1.5; }
+.chk { color: var(--text-secondary); font-size: 12px; display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+
+.modal-mask {
+  position: fixed; inset: 0; background: rgba(29, 29, 29, 0.35);
+  display: flex; align-items: center; justify-content: center; z-index: 50;
+}
+.modal {
+  background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl);
+  padding: 24px; width: 520px; max-height: 80vh; overflow-y: auto;
+}
+.modal.wide { width: 760px; }
+.modal h3 { color: var(--text-primary); margin-bottom: 10px; font-size: 15px; }
+.ev-btn { background: none; border: none; font-size: 16px; cursor: pointer; padding: 2px 6px; }
+.ev-btn:hover { background: var(--primary-lighter); border-radius: var(--radius-sm); }
+.ev-count { color: var(--primary); font-size: 11px; font-weight: 600; margin-left: 4px; }
+.evidence-cell { text-align: center; white-space: nowrap; }

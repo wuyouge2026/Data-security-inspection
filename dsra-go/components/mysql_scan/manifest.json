@@ -1,0 +1,8 @@
+{
+  "name": "mysql_scan",
+  "version": "1.0.0",
+  "protocol": "stdio-json-v1",
+  "binary": "mysql_scan.exe",
+  "capabilities": ["mysql_weak_password", "mysql_baseline"],
+  "_note": "可选组件：MySQL 直连检测（真实登录弱口令/版本探测，仅只读查询）。构建：cd components/mysql_scan && go mod tidy && go build -o mysql_scan.exe .（需网络获取 go-sql-driver/mysql）。缺失时主程序降级诊断，不阻塞。Oracle/DB2 不在此组件范围（交付降级矩阵）。"
+}

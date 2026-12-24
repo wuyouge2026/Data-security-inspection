@@ -1,0 +1,401 @@
+package repositories
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"dsra-go/models"
+)
+
+// AuditRepo 操作日志仓储（operation_logs 表）。
+type AuditRepo struct{ db *sql.DB }
+
+// NewAuditRepo 构造。
+func NewAuditRepo(db *sql.DB) *AuditRepo { return &AuditRepo{db: db} }
+
+// LogOperation 记录操作日志（O15 对齐 Python log_operation：哈希链防篡改）。
+//
+// 每条日志 prev_hash = 上一条 self_hash；
+// self_hash = sha256(prev_hash + pythonJSON(payload))，
+// payload 键序/分隔符与 Python json.dumps(sort_keys=True, ensure_ascii=False) 字节一致，
+// 保证 Go 追加的日志可与旧 Python 库的链无缝续接并全链重算校验。
+func (r *AuditRepo) LogOperation(userID int64, opType, module, content, result, ip string) error {
+	tx, err := r.db.Begin()
+	if err != nil {
+		return fmt.Errorf("insert operation log: begin: %w", err)
+	}
+	var prevHash string
+	if err := tx.QueryRow(
+		"SELECT COALESCE(self_hash, '') FROM operation_logs ORDER BY id DESC LIMIT 1",
+	).Scan(&prevHash); err != nil && err != sql.ErrNoRows {
+		_ = tx.Rollback()
+		return fmt.Errorf("insert operation log: read prev hash: %w", err)
+	}
+	createdAt := time.Now().Format("2006-01-02 15:04:05")
+	payload := pythonStyleJSON(map[string]any{
+		"user_id":          userID,
+		"operation_type":   opType,
+		"operation_module": module,
+		"operation_content": content,
+		"operation_result": result,
+		"ip_address":       ip,
+		"created_at":       createdAt,
+	})
+	sum := sha256.Sum256([]byte(prevHash + payload))
+	selfHash := fmt.Sprintf("%x", sum)
+	if _, err := tx.Exec(`INSERT INTO operation_logs
+		(user_id, operation_type, operation_module, operation_content, operation_result,
+		 ip_address, created_at, prev_hash, self_hash)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, opType, module, content, result, ip, createdAt, prevHash, selfHash); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("insert operation log: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("insert operation log: commit: %w", err)
+	}
+	return nil
+}
+
+// pythonStyleJSON 复刻 Python json.dumps(sort_keys=True, ensure_ascii=False) 的
+// 默认分隔符形态（键排序、", " 项间、": " 键值间、非 ASCII 不转义、HTML 不转义）。
+func pythonStyleJSON(m map[string]any) string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var b strings.Builder
+	b.WriteString("{")
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		kb, _ := json.Marshal(k)
+		b.Write(kb)
+		b.WriteString(": ")
+		v := m[k]
+		var vb []byte
+		if iv, ok := v.(int64); ok {
+			vb = []byte(strconv.FormatInt(iv, 10))
+		} else if iv, ok := v.(int); ok {
+			vb = []byte(strconv.Itoa(iv))
+		} else {
+			enc := json.NewEncoder(bytes.NewBufferString(""))
+			_ = enc
+			var buf bytes.Buffer
+			enc2 := json.NewEncoder(&buf)
+			enc2.SetEscapeHTML(false)
+			_ = enc2.Encode(v)
+			vb = bytes.TrimRight(buf.Bytes(), "\n")
+		}
+		b.Write(vb)
+	}
+	b.WriteString("}")
+	return b.String()
+}
+
+// AuditChainVerifyResult 哈希链全链校验结果（对齐 Python verify_operation_log_chain）。
+type AuditChainVerifyResult struct {
+	OK       bool     `json:"ok"`
+	Total    int      `json:"total"`
+	BrokenAt int64    `json:"broken_at,omitempty"` // 首个断裂条目 ID
+	Errors   []string `json:"errors,omitempty"`
+}
+
+// VerifyChain 全链完整性校验：从首条重算 prev_hash/self_hash。
+func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
+	rows, err := r.db.Query(`SELECT id, COALESCE(user_id,0), COALESCE(operation_type,''),
+		COALESCE(operation_module,''), COALESCE(operation_content,''),
+		COALESCE(operation_result,''), COALESCE(ip_address,''),
+		COALESCE(created_at,''), COALESCE(prev_hash,''), COALESCE(self_hash,'')
+		FROM operation_logs ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	res := &AuditChainVerifyResult{OK: true, Errors: []string{}}
+	prev := ""
+	first := true
+	for rows.Next() {
+		var id, userID int64
+		var opType, module, content, result, ip, createdAt, prevHash, selfHash string
+		if err := rows.Scan(&id, &userID, &opType, &module, &content, &result, &ip,
+			&createdAt, &prevHash, &selfHash); err != nil {
+			return nil, err
+		}
+		res.Total++
+		if first {
+			first = false
+		} else if prevHash != prev {
+			res.OK = false
+			if res.BrokenAt == 0 {
+				res.BrokenAt = id
+			}
+			res.Errors = append(res.Errors, fmt.Sprintf("条目 %d prev_hash 断裂", id))
+		}
+		payload := pythonStyleJSON(map[string]any{
+			"user_id":          userID,
+			"operation_type":   opType,
+			"operation_module": module,
+			"operation_content": content,
+			"operation_result": result,
+			"ip_address":       ip,
+			"created_at":       createdAt,
+		})
+		sum := sha256.Sum256([]byte(prevHash + payload))
+		expect := fmt.Sprintf("%x", sum)
+		if expect != selfHash {
+			res.OK = false
+			if res.BrokenAt == 0 {
+				res.BrokenAt = id
+			}
+			res.Errors = append(res.Errors, fmt.Sprintf("条目 %d self_hash 不匹配（内容被改动）", id))
+		}
+		prev = selfHash
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return res, nil
+}
+
+// QueryLogQuery 日志查询条件。
+type QueryLogQuery struct {
+	UserID    int64  // 0 = 全部
+	OpType    string // 空 = 全部
+	Keyword   string // 内容模糊匹配
+	Page      int
+	PageSize  int
+}
+
+// QueryLogs 条件分页查询（返回条目 + 总数）。
+func (r *AuditRepo) QueryLogs(q QueryLogQuery) ([]*models.OperationLog, int, error) {
+	where := []string{"1=1"}
+	var args []any
+	if q.UserID > 0 {
+		where = append(where, "user_id = ?")
+		args = append(args, q.UserID)
+	}
+	if q.OpType != "" {
+		where = append(where, "operation_type = ?")
+		args = append(args, q.OpType)
+	}
+	if q.Keyword != "" {
+		where = append(where, "operation_content LIKE ?")
+		args = append(args, "%"+q.Keyword+"%")
+	}
+	whereSQL := strings.Join(where, " AND ")
+
+	var total int
+	if err := r.db.QueryRow(
+		"SELECT COUNT(*) FROM operation_logs WHERE "+whereSQL, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	page, size := q.Page, q.PageSize
+	if page < 1 {
+		page = 1
+	}
+	if size < 1 || size > 500 {
+		size = 50
+	}
+	args = append(args, size, (page-1)*size)
+	rows, err := r.db.Query(`SELECT id, user_id, operation_type, operation_module,
+		operation_content, operation_result, ip_address, COALESCE(prev_hash,''), COALESCE(self_hash,''), created_at
+		FROM operation_logs WHERE `+whereSQL+" ORDER BY id DESC LIMIT ? OFFSET ?", args...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	out := []*models.OperationLog{}
+	for rows.Next() {
+		l := &models.OperationLog{}
+		var ip, content, result, prevHash, selfHash sql.NullString
+		if err := rows.Scan(&l.ID, &l.UserID, &l.OperationType, &l.OperationModule,
+			&content, &result, &ip, &prevHash, &selfHash, &l.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		l.OperationContent, l.OperationResult, l.IPAddress = content.String, result.String, ip.String
+		l.PrevHash, l.SelfHash = prevHash.String, selfHash.String
+		out = append(out, l)
+	}
+	return out, total, rows.Err()
+}
+
+// TechCheckRepo 技术核查结果仓储（tech_check_results 表；判定仅为草稿，须人工复核）。
+type TechCheckRepo struct{ db *sql.DB }
+
+// NewTechCheckRepo 构造。
+func NewTechCheckRepo(db *sql.DB) *TechCheckRepo { return &TechCheckRepo{db: db} }
+
+// SaveTechCheckResult 保存核查结果（对齐 Python save_tech_check_result）。
+func (r *TechCheckRepo) SaveTechCheckResult(projectID int64, checkType, sourceType, fileName,
+	fileHash, ruleSetNames, ruleSetVersion, summary, itemVerdicts, findingsJSON, fileError string,
+	createdBy int64) (int64, error) {
+	res, err := r.db.Exec(`INSERT INTO tech_check_results
+		(project_id, check_type, source_type, file_name, file_hash, rule_set_names,
+		 rule_set_version, summary, item_verdicts, findings, file_error, review_status, created_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_review', ?)`,
+		projectID, checkType, sourceType, fileName, fileHash, ruleSetNames,
+		ruleSetVersion, summary, itemVerdicts, findingsJSON, fileError, createdBy)
+	if err != nil {
+		return 0, fmt.Errorf("insert tech check result: %w", err)
+	}
+	return res.LastInsertId()
+}
+
+// TechCheckRecord 技术核查结果记录。
+type TechCheckRecord struct {
+	Result models.TechCheckResult
+}
+
+// UpdateFindings 更新核查结果 findings JSON（现场核查清单回写；不改复核状态）。
+func (r *TechCheckRepo) UpdateFindings(id int64, findingsJSON string) error {
+	_, err := r.db.Exec(`UPDATE tech_check_results SET findings=? WHERE id=?`, findingsJSON, id)
+	if err != nil {
+		return fmt.Errorf("update findings: %w", err)
+	}
+	return nil
+}
+
+// GetTechCheckResult 按 ID 查询原始行（JSON 字段以字符串返回，由服务层反序列化）。
+func (r *TechCheckRepo) GetTechCheckResult(id int64) (models.TechCheckResult, error) {
+	return r.scanOne("SELECT "+techCheckCols+" FROM tech_check_results WHERE id = ?", id)
+}
+
+// ListTechCheckResults 项目核查结果列表。
+func (r *TechCheckRepo) ListTechCheckResults(projectID int64) ([]models.TechCheckResult, error) {
+	rows, err := r.db.Query(
+		"SELECT "+techCheckCols+" FROM tech_check_results WHERE project_id = ? ORDER BY id DESC",
+		projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []models.TechCheckResult{}
+	for rows.Next() {
+		res, err := scanTechCheckRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, res)
+	}
+	return out, rows.Err()
+}
+
+const techCheckCols = `id, project_id, check_type, source_type, file_name, file_hash,
+	rule_set_names, rule_set_version, summary, item_verdicts, findings, file_error, review_status,
+	reviewed_by, reviewed_at, created_by, created_at`
+
+func scanTechCheckRow(row interface{ Scan(...any) error }) (models.TechCheckResult, error) {
+	r := models.TechCheckResult{}
+	var reviewedBy, createdBy sql.NullInt64
+	var reviewedAt sql.NullTime
+	err := row.Scan(&r.ID, &r.ProjectID, &r.CheckType, &r.SourceType, &r.FileName, &r.FileHash,
+		&r.RuleSetNames, &r.RuleSetVersion, &r.Summary, &r.ItemVerdicts, &r.Findings, &r.FileError,
+		&r.ReviewStatus, &reviewedBy, &reviewedAt, &createdBy, &r.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return r, errors.New("tech check result not found")
+	}
+	if err != nil {
+		return r, err
+	}
+	if reviewedBy.Valid {
+		r.ReviewedBy = reviewedBy.Int64
+	}
+	if reviewedAt.Valid {
+		r.ReviewedAt = &reviewedAt.Time
+	}
+	if createdBy.Valid {
+		r.CreatedBy = createdBy.Int64
+	}
+	return r, nil
+}
+
+func (r *TechCheckRepo) scanOne(q string, args ...any) (models.TechCheckResult, error) {
+	return scanTechCheckRow(r.db.QueryRow(q, args...))
+}
+
+// UpdateReviewStatus 人工复核（confirmed / rejected），对齐 update_tech_check_review。
+func (r *TechCheckRepo) UpdateReviewStatus(id int64, status string, reviewedBy int64) error {
+	if status != "confirmed" && status != "rejected" && status != "pending_review" {
+		return errors.New("非法复核状态: " + strconv.Quote(status))
+	}
+	_, err := r.db.Exec(`UPDATE tech_check_results
+		SET review_status = ?, reviewed_by = ?, reviewed_at = CURRENT_TIMESTAMP WHERE id = ?`,
+		status, reviewedBy, id)
+	return err
+}
+
+// DeleteTechCheckResult 删除核查结果（可限定项目归属）。
+func (r *TechCheckRepo) DeleteTechCheckResult(id, projectID int64) error {
+	if projectID > 0 {
+		_, err := r.db.Exec(
+			"DELETE FROM tech_check_results WHERE id = ? AND project_id = ?", id, projectID)
+		return err
+	}
+	_, err := r.db.Exec("DELETE FROM tech_check_results WHERE id = ?", id)
+	return err
+}
+
+// EvidenceRepo 佐证材料仓储（evidence_materials 表；文件本体由服务层加密落盘）。
+type EvidenceRepo struct{ db *sql.DB }
+
+// NewEvidenceRepo 构造。
+func NewEvidenceRepo(db *sql.DB) *EvidenceRepo { return &EvidenceRepo{db: db} }
+
+// SaveEvidenceMaterial 登记证据材料（文件已由服务层加密写入；
+// uploaded_by=0 归一化为 NULL，避免指向不存在的外键）。
+func (r *EvidenceRepo) SaveEvidenceMaterial(m *models.EvidenceMaterial) (int64, error) {
+	var uploadedBy any
+	if m.UploadedBy > 0 {
+		uploadedBy = m.UploadedBy
+	}
+	res, err := r.db.Exec(`INSERT INTO evidence_materials
+		(project_id, result_id, file_name, file_path, file_size, file_type, uploaded_by)
+		VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		m.ProjectID, m.ResultID, m.FileName, m.FilePath, m.FileSize, m.FileType, uploadedBy)
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// ListEvidenceMaterials 按访谈结果列出材料。
+func (r *EvidenceRepo) ListEvidenceMaterials(resultID int64) ([]*models.EvidenceMaterial, error) {
+	rows, err := r.db.Query(`SELECT id, project_id, result_id, file_name, file_path,
+		file_size, file_type, upload_time, uploaded_by
+		FROM evidence_materials WHERE result_id = ? ORDER BY id`, resultID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*models.EvidenceMaterial{}
+	for rows.Next() {
+		m := &models.EvidenceMaterial{}
+		var fsize sql.NullInt64
+		var ftype sql.NullString
+		var uploadedBy sql.NullInt64
+		if err := rows.Scan(&m.ID, &m.ProjectID, &m.ResultID, &m.FileName, &m.FilePath,
+			&fsize, &ftype, &m.UploadTime, &uploadedBy); err != nil {
+			return nil, err
+		}
+		if fsize.Valid {
+			m.FileSize = fsize.Int64
+		}
+		m.FileType = ftype.String
+		if uploadedBy.Valid {
+			m.UploadedBy = uploadedBy.Int64
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

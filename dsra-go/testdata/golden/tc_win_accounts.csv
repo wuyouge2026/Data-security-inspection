@@ -1,0 +1,4 @@
+name,passwordexpires,enabled,description
+user1,,Yes,标准账号
+user2,30,Yes,密码30天过期
+guest,No,No,来宾

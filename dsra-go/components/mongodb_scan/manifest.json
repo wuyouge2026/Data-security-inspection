@@ -1,0 +1,10 @@
+{
+ "name": "mongodb_scan",
+ "version": "1.0.0",
+ "protocol": "stdio-json-v1",
+ "binary": "mongodb_scan.exe",
+ "capabilities": [
+  "mongo_hello_probe"
+ ],
+ "_note": "MongoDB OP_MSG hello 握手（零依赖 socket，仅只读 hello，解析 version）。"
+}

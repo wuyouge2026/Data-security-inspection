@@ -1,0 +1,90 @@
+{
+  "_readme": "A2 账号与权限核查规则库。支持三种取证格式：①MySQL 账号清单 CSV/TSV（SELECT user,host,authentication_string,Super_priv FROM mysql.user 导出）；②SQL 导出（mysqldump 中 CREATE USER / GRANT 语句）；③Windows 本地账号 CSV（PowerShell Get-LocalUser | Export-Csv）。内置系统账号不参与过度授权判定。",
+  "rule_set": "mysql_accounts_csv",
+  "check_type": "account_privilege",
+  "version": "1.1.0",
+  "parser_type": "csv_table",
+  "file_patterns": [
+    ".csv",
+    ".tsv",
+    ".txt"
+  ],
+  "content_patterns": [
+    "\\buser\\b.*\\bhost\\b|\\bhost\\b.*\\buser\\b"
+  ],
+  "applies_to_items": [
+    "3-2-1-001",
+    "3-2-1-002",
+    "3-2-1-005",
+    "3-2-2-002"
+  ],
+  "rules": [
+    {
+      "id": "ACC-MYSQL-EMPTY-PWD",
+      "type": "table_rows",
+      "name": "空口令账号",
+      "item_code": "3-2-1-001",
+      "row_condition": {
+        "authentication_string": "__empty__"
+      },
+      "hit_verdict": "fail",
+      "advice": "存在空口令账号，任何可连接者均可直接登录，属于高危配置。建议立即为账号设置强口令或禁用该账号。"
+    },
+    {
+      "id": "ACC-MYSQL-LEGACY-EMPTY-PWD",
+      "type": "table_rows",
+      "name": "空口令账号（旧版 password 列）",
+      "item_code": "3-2-1-001",
+      "row_condition": {
+        "password": "__empty__"
+      },
+      "hit_verdict": "fail",
+      "advice": "存在空口令账号（旧版本 password 列导出），建议立即设置强口令或禁用。"
+    },
+    {
+      "id": "ACC-MYSQL-WILD-HOST",
+      "type": "table_rows",
+      "name": "任意主机可连接账号",
+      "item_code": "3-2-1-002",
+      "row_condition": {
+        "host": "%"
+      },
+      "hit_verdict": "fail",
+      "advice": "账号 host 为 % 表示允许任意主机连接数据库。建议收敛为具体应用服务器 IP 段，配合网络分区分域控制访问来源。"
+    },
+    {
+      "id": "ACC-MYSQL-SUPER-PRIV",
+      "type": "table_rows",
+      "name": "业务账号持有管理员权限",
+      "item_code": "3-2-1-005",
+      "row_condition": {
+        "super_priv": "y"
+      },
+      "row_condition_excludes": {
+        "user": [
+          "root",
+          "mysql.sys",
+          "mysql.session",
+          "mysql.infoschema",
+          "mysql.infra",
+          "mysql",
+          "debian-sys-maint"
+        ]
+      },
+      "hit_verdict": "fail",
+      "advice": "非系统账号持有 SUPER/管理员权限，违反最小权限原则。建议为业务账号仅授予所需库表的最小权限，管理操作由独立 DBA 账号执行。"
+    },
+    {
+      "id": "ACC-MYSQL-ANON",
+      "type": "table_rows",
+      "name": "匿名账号",
+      "item_code": "3-2-2-002",
+      "row_condition": {
+        "user": "__empty__"
+      },
+      "hit_verdict": "fail",
+      "advice": "存在匿名（空用户名）账号，应予以删除；匿名账号无法追溯操作者，不符合账号梳理要求。"
+    }
+  ],
+  "updated_at": "2026-11-13"
+}

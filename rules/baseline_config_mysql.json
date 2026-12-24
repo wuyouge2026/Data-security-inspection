@@ -1,0 +1,156 @@
+{
+  "_readme": "A1 配置基线核查规则库（数据安全聚焦）。每条规则挂接 GB/T 45577 评估题项（item_code），missing_as 定义配置项缺失时的保守判定：partial=转人工核实。规则版本随文件 version 字段管理，支持离线整体替换。",
+  "rule_set": "mysql_config",
+  "check_type": "config_baseline",
+  "version": "1.1.0",
+  "parser_type": "ini",
+  "file_patterns": [
+    ".ini",
+    ".cnf",
+    ".conf",
+    ".cfg"
+  ],
+  "content_patterns": [
+    "\\[mysqld\\]",
+    "validate_password",
+    "secure_file_priv",
+    "local_infile",
+    "log_bin",
+    "general_log"
+  ],
+  "applies_to_items": [
+    "3-1-1-001",
+    "3-2-1-001",
+    "3-6-1-002",
+    "3-7-1-003",
+    "3-8-1-002"
+  ],
+  "rules": [
+    {
+      "id": "MYSQL-PWD-COMPLEXITY",
+      "type": "kv",
+      "name": "口令复杂度校验插件",
+      "item_code": "3-2-1-001",
+      "section": "mysqld",
+      "key": "validate_password",
+      "op": "in_values",
+      "values": [
+        "on",
+        "1",
+        "force",
+        "force_plus_permanent"
+      ],
+      "missing_as": "partial",
+      "advice": "建议启用 validate_password 组件（MySQL 8：validate_password.policy=MEDIUM 及以上），强制口令复杂度并定期更换。若采用应用层或其他方式实现复杂度校验，请在人工复核时说明。"
+    },
+    {
+      "id": "MYSQL-PWD-LIFETIME",
+      "type": "kv",
+      "name": "口令定期更换策略",
+      "item_code": "3-2-1-001",
+      "section": "mysqld",
+      "key": "default_password_lifetime",
+      "op": "range",
+      "min": 1,
+      "max": 180,
+      "zero_means_fail": true,
+      "missing_as": "partial",
+      "advice": "建议 default_password_lifetime 设置为 1-180 天（常见 90 天），避免口令长期不更换；0 表示永不过期，需整改。"
+    },
+    {
+      "id": "MYSQL-BIND-ADDR",
+      "type": "kv",
+      "name": "数据库服务监听范围",
+      "item_code": "3-1-1-001",
+      "section": "mysqld",
+      "key": "bind-address",
+      "op": "not_in_values",
+      "values": [
+        "0.0.0.0",
+        "*",
+        ""
+      ],
+      "partial_values": [],
+      "missing_as": "partial",
+      "advice": "建议 bind-address 绑定内网地址或本机回环，避免数据库端口对全网络监听；确需远程访问时应通过网络分区分域与防火墙策略收敛访问来源。"
+    },
+    {
+      "id": "MYSQL-SECURE-FILE-PRIV",
+      "type": "kv",
+      "name": "数据文件导入导出限制",
+      "item_code": "3-6-1-002",
+      "section": "mysqld",
+      "key": "secure_file_priv",
+      "op": "not_in_values",
+      "values": [
+        "null",
+        ""
+      ],
+      "partial_values": [],
+      "missing_as": "partial",
+      "advice": "secure_file_priv 为 NULL 表示禁止文件导入导出（最安全）；设置为具体目录表示受限导出；为空表示不限制，存在通过 LOAD DATA/INTO OUTFILE 读写文件的风险。"
+    },
+    {
+      "id": "MYSQL-LOCAL-INFILE",
+      "type": "kv",
+      "name": "本地文件加载开关",
+      "item_code": "3-6-1-002",
+      "section": "mysqld",
+      "key": "local_infile",
+      "op": "in_values",
+      "values": [
+        "off",
+        "0",
+        "false"
+      ],
+      "missing_as": "partial",
+      "advice": "建议关闭 local_infile（SET GLOBAL local_infile=0），防止客户端读取本地敏感文件；确有批量导入需求时按需临时开启并及时关闭。"
+    },
+    {
+      "id": "MYSQL-REQUIRE-TLS",
+      "type": "kv",
+      "name": "连接加密强制策略",
+      "item_code": "3-6-1-002",
+      "section": "mysqld",
+      "key": "require_secure_transport",
+      "op": "in_values",
+      "values": [
+        "on",
+        "1"
+      ],
+      "missing_as": "partial",
+      "advice": "建议开启 require_secure_transport 强制所有连接使用 TLS 加密传输；若通过 SSL 隧道或专线加密实现，请在人工复核时说明。"
+    },
+    {
+      "id": "MYSQL-GENERAL-LOG",
+      "type": "kv",
+      "name": "数据库审计日志开关",
+      "item_code": "3-8-1-002",
+      "section": "mysqld",
+      "key": "general_log",
+      "op": "in_values",
+      "values": [
+        "on",
+        "1"
+      ],
+      "missing_as": "partial",
+      "advice": "general_log=ON 可记录全部访问行为；若使用企业级审计插件（如 audit plugin、数据库审计网关）实现，general_log 可保持关闭，请在人工复核时核实审计覆盖范围与日志留存时长（不少于 6 个月）。"
+    },
+    {
+      "id": "MYSQL-BINLOG",
+      "type": "kv",
+      "name": "二进制日志（数据恢复依据）",
+      "item_code": "3-7-1-003",
+      "section": "mysqld",
+      "key": "log_bin",
+      "op": "in_values",
+      "values": [
+        "on",
+        "1"
+      ],
+      "missing_as": "partial",
+      "advice": "开启 log_bin（二进制日志）是数据备份恢复与误操作回溯的技术基础；请同时核实备份周期与备份文件完整性查验机制。"
+    }
+  ],
+  "updated_at": "2026-11-13"
+}
