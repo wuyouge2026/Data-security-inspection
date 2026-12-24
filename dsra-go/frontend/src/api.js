@@ -15,6 +15,7 @@ export const api = {
 
   // 认证
   login: (username, password, ip) => call(() => A().Login(username, password, ip || "127.0.0.1")),
+  logout: (ip) => call(() => A().Logout(ip || "127.0.0.1")),
   changePassword: (oldPwd, newPwd, ip) => call(() => A().ChangePassword(oldPwd, newPwd, ip || "127.0.0.1")),
 
   // 项目

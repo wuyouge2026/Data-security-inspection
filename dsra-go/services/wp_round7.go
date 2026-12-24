@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"dsra-go/engines/compliance"
@@ -31,11 +32,21 @@ type EnumerationRequest struct {
 	Port      int    `json:"port"`
 	Database  string `json:"database,omitempty"`
 	Accounts  []map[string]any `json:"accounts,omitempty"`
+	ScopeRef  string `json:"scope_ref"` // 授权范围凭证（主动探测红线，与层次B/抓包口径一致）
 }
 
 // EnumerateAndDraft 枚举库表列并自动转结构化资产台账草稿（status 语义沿用台账；
 // 每列一条 structured 记录，app_system=<host:port>，写审计）。
 func (s *EnumerationService) EnumerateAndDraft(userID, projectID int64, req EnumerationRequest, ip string) (map[string]any, error) {
+	// 修复 P2：数据源枚举含真实登录尝试（可携带弱口令账户），与层次B/抓包
+	// 同属主动探测，必须持有授权凭证（scope_ref）方可执行。
+	if strings.TrimSpace(req.ScopeRef) == "" {
+		if s.audit != nil {
+			s.audit.Log(userID, "授权确认", "数据源枚举",
+				fmt.Sprintf("项目 %d 对 %s 枚举被拒绝：授权凭证缺失", projectID, req.Host), "失败：未授权", ip)
+		}
+		return nil, fmt.Errorf("未提供授权范围凭证（scope_ref）：主动枚举必须在书面授权范围内执行")
+	}
 	if req.Component == "" || req.Host == "" {
 		return nil, fmt.Errorf("component/host 为必填项")
 	}

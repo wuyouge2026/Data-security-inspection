@@ -57,9 +57,31 @@ func (a *App) currentUserID() int64 {
 	return 0
 }
 
-func (a *App) requireSvc() error {
+// requireReady 服务初始化门禁（无登录要求）：仅用于登录/改密/对话框等
+// 登录前必须可用的最低门槛绑定。
+func (a *App) requireReady() error {
 	if a.svc == nil {
 		return fmt.Errorf("服务未初始化")
+	}
+	return nil
+}
+
+// requireLogin 服务就绪 + 已登录门禁（修复 P1：未登录/任意 JS 可执行业务操作）。
+func (a *App) requireLogin() error {
+	if err := a.requireReady(); err != nil {
+		return err
+	}
+	if a.currentUser == nil {
+		return fmt.Errorf("未登录")
+	}
+	return nil
+}
+
+// requireSvc 服务就绪 + 已登录（只读查询类基线；含登录但不拦强制改密态——
+// 改密页需要读取自身信息）。
+func (a *App) requireSvc() error {
+	if err := a.requireLogin(); err != nil {
+		return err
 	}
 	return nil
 }
@@ -162,7 +184,7 @@ func (a *App) startup(ctx context.Context) {
 // ExportEvidencePackage 生成加密取证包（口令非空；meta 为项目/授权元信息）。
 func (a *App) ExportEvidencePackage(projectID int64, sources []crypto.EVISource,
 	outPath, password string, meta map[string]any) (string, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return "", err
 	}
 	abs, err := crypto.BuildEVI(sources, outPath, password, meta)
@@ -384,7 +406,7 @@ func (a *App) SaveSurveyRecord(projectID int64, kind string, record map[string]a
 
 // DeleteSurveyRecord 删除调研问卷记录。
 func (a *App) DeleteSurveyRecord(projectID int64, kind string, id int64, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Surveys.DeleteRecord(a.currentUserID(), projectID, kind, id, ip)
@@ -408,7 +430,7 @@ func (a *App) SaveAssetRow(projectID int64, kind string, row map[string]any, ip 
 
 // DeleteAssetRow 删除数据资产台账行。
 func (a *App) DeleteAssetRow(projectID int64, kind string, id int64, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Assets.DeleteRow(a.currentUserID(), projectID, kind, id, ip)
@@ -416,7 +438,7 @@ func (a *App) DeleteAssetRow(projectID int64, kind string, id int64, ip string) 
 
 // ExportAssetCSV 导出数据资产台账 CSV（7 段，Excel 可直接打开）。
 func (a *App) ExportAssetCSV(projectID int64, outPath, ip string) (int, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return 0, err
 	}
 	return a.svc.Assets.ExportCSV(a.currentUserID(), projectID, outPath, ip)
@@ -440,7 +462,7 @@ func (a *App) ListManualRuleSets() ([]services.ManualRuleSetMeta, error) {
 
 // GenerateManualChecklist 由规则集生成现场核查清单（客户现场逐项核对，无需交原始文件）。
 func (a *App) GenerateManualChecklist(projectID int64, fileName, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.TechChecks.GenerateManualChecklist(a.currentUserID(), projectID, fileName, ip)
@@ -456,7 +478,7 @@ func (a *App) GetManualChecklist(resultID int64) (map[string]any, error) {
 
 // SaveManualChecklist 保存现场核查填写结果（verdict 回写 findings）。
 func (a *App) SaveManualChecklist(resultID int64, itemsJSON, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.TechChecks.SaveManualChecklist(a.currentUserID(), resultID, itemsJSON, ip)
@@ -496,7 +518,7 @@ func (a *App) ExportSystemChecklist(projectID int64, outPath, ip string) (int, e
 
 // ImportInterviewWorksheet 全量判定填写表导入（判定结果随导入生效，用户需求项）。
 func (a *App) ImportInterviewWorksheet(projectID int64, filePath, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	imported, skipped, warnings, err := a.svc.Interviews.ImportWorksheet(a.currentUserID(), projectID, filePath, ip)
@@ -518,7 +540,7 @@ func (a *App) ExportInterviewWorksheet(projectID int64, outPath, ip string) (int
 
 // GenerateRisksFromInterview 从调研访谈结果批量生成风险（不符合/部分符合，去重入库）。
 func (a *App) GenerateRisksFromInterview(projectID int64, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	inserted, skipped, err := a.svc.Risks.GenerateFromInterview(a.currentUserID(), projectID, ip)
@@ -530,7 +552,7 @@ func (a *App) GenerateRisksFromInterview(projectID int64, ip string) (map[string
 
 // GenerateRisksFromAllSources 三源统一风险生成（管理访谈/文档查验/安全核查）。
 func (a *App) GenerateRisksFromAllSources(projectID int64, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.Risks.GenerateFromAllSources(a.currentUserID(), projectID, ip)
@@ -546,7 +568,7 @@ func (a *App) VerifyAuditChain() (*repositories.AuditChainVerifyResult, error) {
 
 // GenerateReportExcel 导出 Excel 报告（多工作表数据底稿）。
 func (a *App) GenerateReportExcel(projectID int64, outDir, ip string) (string, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return "", err
 	}
 	return a.svc.Reports.GenerateExcel(a.currentUserID(), projectID, outDir, ip)
@@ -554,7 +576,7 @@ func (a *App) GenerateReportExcel(projectID int64, outDir, ip string) (string, e
 
 // BatchAnalyzeRisks 批量分析：对项目已有分析记录按现值重算（钳制语义与逐条一致）。
 func (a *App) BatchAnalyzeRisks(projectID int64, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.Risks.BatchAnalyze(a.currentUserID(), projectID, ip)
@@ -582,7 +604,7 @@ func (a *App) ListClassificationDrafts(projectID int64) ([]map[string]any, error
 
 // DeleteClassificationDraft 删除未确认草稿。
 func (a *App) DeleteClassificationDraft(projectID, id int64, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Classify.DeleteClassificationDraft(a.currentUserID(), projectID, id, ip)
@@ -590,7 +612,7 @@ func (a *App) DeleteClassificationDraft(projectID, id int64, ip string) error {
 
 // SaveClassificationDraftRec 智能推荐定级并落草稿（返回推荐明细）。
 func (a *App) SaveClassificationDraftRec(projectID int64, templateID, dataName, dataCategory string, ip string) (*services.ClassifyDraftResult, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.Classify.SaveClassificationDraftWithRec(a.currentUserID(), projectID, templateID, dataName, dataCategory, map[string]int{}, ip)
@@ -606,7 +628,7 @@ func (a *App) RecommendClassification(templateID, fieldName string, sampleHits m
 
 // SaveClassificationDraft 分类分级草稿落库（WP2 AC-007）。
 func (a *App) SaveClassificationDraft(projectID int64, templateID, dataName, dataCategory string, sampleHits map[string]int, ip string) (int64, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return 0, err
 	}
 	return a.svc.Classify.SaveClassificationDraft(a.currentUserID(), projectID, templateID, dataName, dataCategory, sampleHits, ip)
@@ -614,7 +636,7 @@ func (a *App) SaveClassificationDraft(projectID int64, templateID, dataName, dat
 
 // ConfirmClassification 分类草稿确认（WP2 AC-007）。
 func (a *App) ConfirmClassification(projectID, id int64, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Classify.ConfirmClassification(a.currentUserID(), projectID, id, ip)
@@ -646,7 +668,7 @@ func (a *App) NVDToDrafts(projectID int64, ip string) (int, error) {
 
 // GenerateAssessmentPlan 生成评估方案 Word（WP4 AC-012/013）。
 func (a *App) GenerateAssessmentPlan(projectID int64, outPath, ip string) (string, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return "", err
 	}
 	return a.svc.Plan.GeneratePlan(a.currentUserID(), projectID, outPath, ip)
@@ -702,7 +724,7 @@ func (a *App) ListDueReassessmentPlans(today string) ([]repositories.Reassessmen
 
 // CreateReassessmentPlan 创建复评计划（WP7）。
 func (a *App) CreateReassessmentPlan(projectID int64, plannedDate, scopeNote, ip string) (int64, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return 0, err
 	}
 	return a.svc.Reassess.CreateReassessmentPlan(a.currentUserID(), projectID, plannedDate, scopeNote, ip)
@@ -710,7 +732,7 @@ func (a *App) CreateReassessmentPlan(projectID int64, plannedDate, scopeNote, ip
 
 // RecomputeRisks 整改完成自动复算（WP7 AC-019）。
 func (a *App) RecomputeRisks(projectID int64, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.Reassess.RecomputeAndSnapshot(a.currentUserID(), projectID, ip)
@@ -718,7 +740,7 @@ func (a *App) RecomputeRisks(projectID int64, ip string) (map[string]any, error)
 
 // ArchiveEvidence 整改证据归档 DSRA-EVI1（WP7 AC-020）。
 func (a *App) ArchiveEvidence(projectID int64, sources []crypto.EVISource, outPath, password, ip string) (string, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return "", err
 	}
 	return a.svc.Reassess.ArchiveEvidence(a.currentUserID(), projectID, sources, outPath, password, ip)
@@ -731,7 +753,7 @@ func (a *App) ListReportTypes() []reportgen.ReportTypeMeta {
 
 // GenerateTypedReport 专项报告生成（WP8 AC-021）。
 func (a *App) GenerateTypedReport(projectID int64, typ, outPath, ip string) (string, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return "", err
 	}
 	return a.svc.ReportTypeSvc.GenerateTypedReport(a.currentUserID(), projectID, typ, outPath, ip)
@@ -739,7 +761,7 @@ func (a *App) GenerateTypedReport(projectID int64, typ, outPath, ip string) (str
 
 // SuggestFieldLabels AI 字段打标（WP10 AC-025/027）。
 func (a *App) SuggestFieldLabels(fieldNames []string, sampleHits map[string]int) aiassist.AIResult {
-	if a.svc == nil {
+	if err := a.requireOperational(); err != nil {
 		return aiassist.AIResult{}
 	}
 	return a.svc.AI.SuggestFieldLabels(fieldNames, sampleHits)
@@ -747,7 +769,7 @@ func (a *App) SuggestFieldLabels(fieldNames []string, sampleHits map[string]int)
 
 // AIConsistencyReport AI 一致性矛盾检测（WP10 AC-025/027）。
 func (a *App) AIConsistencyReport(interviews []aiassist.InterviewRowForAI, findings []aiassist.TechFindingForAI) aiassist.AIResult {
-	if a.svc == nil {
+	if err := a.requireOperational(); err != nil {
 		return aiassist.AIResult{}
 	}
 	return a.svc.AI.ConsistencyReport(interviews, findings)
@@ -755,7 +777,7 @@ func (a *App) AIConsistencyReport(interviews []aiassist.InterviewRowForAI, findi
 
 // AISuggestDisposal AI 处置建议（WP10）。
 func (a *App) AISuggestDisposal(riskDescription string) aiassist.AIResult {
-	if a.svc == nil {
+	if err := a.requireOperational(); err != nil {
 		return aiassist.AIResult{}
 	}
 	return a.svc.AI.SuggestDisposal(riskDescription)
@@ -763,7 +785,7 @@ func (a *App) AISuggestDisposal(riskDescription string) aiassist.AIResult {
 
 // AISummarizeReport AI 报告摘要（WP10）。
 func (a *App) AISummarizeReport(sectionTexts []string, topN int) aiassist.AIResult {
-	if a.svc == nil {
+	if err := a.requireOperational(); err != nil {
 		return aiassist.AIResult{}
 	}
 	return a.svc.AI.SummarizeReport(sectionTexts, topN)
@@ -906,7 +928,7 @@ func (a *App) ExportSurveyData(projectID int64, kind, outPath, ip string) (int, 
 
 // ImportSurveyCSV 导入台账 CSV（survey 五类；逐行校验，失败行明细返回）。
 func (a *App) ImportSurveyCSV(projectID int64, kind, filePath, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	okCount, failLines, err := a.svc.Surveys.ImportCSV(a.currentUserID(), projectID, kind, filePath, ip)
@@ -934,7 +956,7 @@ func (a *App) ExportAssetKindData(projectID int64, kind, outPath, ip string) (in
 
 // ImportAssetCSV 导入资产台账 CSV（asset 七类）。
 func (a *App) ImportAssetCSV(projectID int64, kind, filePath, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	okCount, failLines, err := a.svc.Assets.ImportAssetCSV(a.currentUserID(), projectID, kind, filePath, ip)
@@ -962,7 +984,7 @@ func (a *App) GetReportPreview(projectID int64) (*services.ReportData, error) {
 
 // SaveReportEdit 保存报告章节补充说明（渲染并入第 9 章）。
 func (a *App) SaveReportEdit(projectID int64, chapter, content, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Reports.SaveEdit(a.currentUserID(), projectID, chapter, content, ip)
@@ -978,7 +1000,7 @@ func (a *App) GetFlowDiagram(projectID int64) (*repositories.FlowDiagram, error)
 
 // SaveFlowDiagram 保存数据流图画布（报告 3.4 节呈现）。
 func (a *App) SaveFlowDiagram(projectID int64, title, nodesJSON, edgesJSON, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Reports.SaveFlowDiagram(a.currentUserID(), projectID, title, nodesJSON, edgesJSON, ip)
@@ -1007,7 +1029,7 @@ func (a *App) ListDepthEngines() []services.DepthEngineSpec {
 
 // RunDepthEngine 执行深度工具链引擎（结果入证据草批，须人工复核）。
 func (a *App) RunDepthEngine(projectID int64, engineID, filePath, ip string) (map[string]any, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	importID, count, err := a.svc.Depth.Run(a.currentUserID(), projectID, engineID, filePath, ip)
@@ -1019,7 +1041,7 @@ func (a *App) RunDepthEngine(projectID int64, engineID, filePath, ip string) (ma
 
 // ImportKEVFile 导入 CISA KEV 离线 JSON（在野利用标注）。
 func (a *App) ImportKEVFile(path, ip string) (int, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return 0, err
 	}
 	return a.svc.NVD.ImportKEVFile(a.currentUserID(), path, ip)
@@ -1067,7 +1089,7 @@ type LoginResult struct {
 }
 
 func (a *App) Login(username, password, ip string) (*LoginResult, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireReady(); err != nil {
 		return nil, err
 	}
 	u, err := a.svc.Auth.Login(username, password, ip)
@@ -1076,6 +1098,18 @@ func (a *App) Login(username, password, ip string) (*LoginResult, error) {
 	}
 	a.currentUser = u
 	return &LoginResult{User: u, MustChangePassword: u.MustChangePassword}, nil
+}
+
+// Logout 登出（修复 P2：此前登出/闲置超时仅清前端状态，后端会话永不失效）。
+func (a *App) Logout(ip string) error {
+	if a.currentUser != nil {
+		uid := a.currentUser.ID
+		a.currentUser = nil
+		if a.svc != nil {
+			a.svc.Audits.Log(uid, "登出", "认证", "用户登出系统", "成功", ip)
+		}
+	}
+	return nil
 }
 
 func (a *App) ChangePassword(oldPassword, newPassword, ip string) error {
@@ -1124,7 +1158,7 @@ func (a *App) GetProject(id int64) (*models.Project, error) {
 }
 
 func (a *App) DeleteProject(id int64, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Projects.SoftDelete(a.currentUserID(), id, ip)
@@ -1145,7 +1179,7 @@ func (a *App) ListTeamMembers(projectID int64) ([]*models.AssessmentTeamMember, 
 }
 
 func (a *App) RemoveTeamMember(projectID, memberID int64, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Projects.RemoveTeamMember(a.currentUserID(), projectID, memberID, ip)
@@ -1232,7 +1266,7 @@ func (a *App) AnalyzeRisksBatch(riskIDs []int64, hazard, likelihood int, ip stri
 
 // AnalyzeRisksSmart 智能评定（逐条 NLP/规则判定危害与可能性，草稿待复核）。
 func (a *App) AnalyzeRisksSmart(riskIDs []int64, ip string) ([]*services.SmartOutcome, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.Risks.AnalyzeBatchSmart(a.currentUserID(), riskIDs, ip)
@@ -1248,7 +1282,7 @@ func (a *App) GenerateDisposalSuggestion(riskID int64, ip string) (*services.Dis
 
 // RewriteRiskDescriptions AI 风险描述规范化对照（不改库）。
 func (a *App) RewriteRiskDescriptions(riskIDs []int64, ip string) ([]*services.RewriteItem, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.Risks.RewriteRiskDescriptions(a.currentUserID(), riskIDs, ip)
@@ -1256,7 +1290,7 @@ func (a *App) RewriteRiskDescriptions(riskIDs []int64, ip string) ([]*services.R
 
 // ApplyRiskRewrite 应用单条改写（评估员勾选确认）。
 func (a *App) ApplyRiskRewrite(riskID int64, newText, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Risks.ApplyRiskRewrite(a.currentUserID(), riskID, newText, ip)
@@ -1278,9 +1312,18 @@ func (a *App) GenerateFindingsSummary(projectID int64, ip string) (*services.Rep
 	return a.svc.Risks.GenerateFindingsSummary(a.currentUserID(), projectID, ip)
 }
 
-// GetAIConfig AI 增强页配置读取。
-func (a *App) GetAIConfig() services.AIConfig {
-	return services.LoadAIConfig()
+// GetAIConfig AI 增强页配置读取（登录门禁 + API key 脱敏：
+// 修复 P2——此前未登录可读明文 llm_api_key；返回掩码 "***"，保存时服务层
+// 识别掩码保留原值，前端所见即所存不泄露）。
+func (a *App) GetAIConfig() (services.AIConfig, error) {
+	if err := a.requireSvc(); err != nil {
+		return services.AIConfig{}, err
+	}
+	cfg := services.LoadAIConfig()
+	if cfg.LLMAPIKey != "" {
+		cfg.LLMAPIKey = "***"
+	}
+	return cfg, nil
 }
 
 // SaveAIConfig AI 模型配置保存（含模型目录校验/写审计/NLP 客户端重置）。
@@ -1292,7 +1335,11 @@ func (a *App) SaveAIConfig(cfg services.AIConfig, ip string) (services.AIConfig,
 }
 
 // ListLLMModels 拉取 LLM 端点可用模型列表（GET /models，供 AI 增强页可选下拉）。
+// 修复 P2：管理员门禁（未登录可驱动应用向任意 URL 发起请求，SSRF 跳板）。
 func (a *App) ListLLMModels(apiBase, apiKey string) ([]string, error) {
+	if err := a.requireAdmin(); err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(apiBase) == "" {
 		apiBase = services.LoadAIConfig().LLMEffectiveAPIBase()
 	}
@@ -1303,6 +1350,9 @@ func (a *App) ListLLMModels(apiBase, apiKey string) ([]string, error) {
 // 参数取前端当前输入值（所见即所测；空值回填默认）——修复：原先读已保存配置，
 // 用户填新地址未保存时测试仍连旧地址（报 WinError 10061 默认 Ollama）。
 func (a *App) TestLLMConnection(apiBase, model, apiKey string, timeoutSec int) map[string]any {
+	if err := a.requireAdmin(); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
 	var cfg services.AIConfig
 	if strings.TrimSpace(apiBase) != "" || strings.TrimSpace(model) != "" || strings.TrimSpace(apiKey) != "" || timeoutSec > 0 {
 		cfg = services.AIConfig{LLMAPIBase: apiBase, LLMModel: model, LLMAPIKey: apiKey, LLMTimeoutSec: timeoutSec}
@@ -1330,6 +1380,9 @@ func (a *App) TestLLMConnection(apiBase, model, apiKey string, timeoutSec int) m
 
 // TestNLPConnection NLP sidecar 连通性测试（真实启动 + ping；首次加载约 20s）。
 func (a *App) TestNLPConnection() map[string]any {
+	if err := a.requireAdmin(); err != nil {
+		return map[string]any{"ok": false, "error": err.Error()}
+	}
 	dir := services.NLPModelDirFor(services.LoadAIConfig())
 	result := map[string]any{"model_dir": dir}
 	if dir == "" {
@@ -1361,7 +1414,7 @@ func (a *App) ListRiskAnalysis(projectID int64) ([]*models.RiskAnalysis, error) 
 }
 
 func (a *App) SaveDisposal(d models.RiskDisposal, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.Risks.SaveDisposal(a.currentUserID(), &d, ip)
@@ -1394,7 +1447,7 @@ func (a *App) ListTechChecks(projectID int64) ([]models.TechCheckResult, error) 
 }
 
 func (a *App) ReviewTechCheck(id int64, status, ip string) error {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return err
 	}
 	return a.svc.TechChecks.Review(a.currentUserID(), id, status, ip)
@@ -1605,14 +1658,14 @@ func (a *App) ListEvidenceFindings(projectID, importID int64, status string) ([]
 }
 
 func (a *App) ReviewEvidenceFinding(findingID int64, status, ip string) (*models.Risk, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.EvidenceImports.ReviewFinding(a.currentUserID(), findingID, status, ip)
 }
 
 func (a *App) ImportEvidenceAssets(importID int64, ip string) (int, error) {
-	if err := a.requireSvc(); err != nil {
+	if err := a.requireOperational(); err != nil {
 		return 0, err
 	}
 	return a.svc.EvidenceImports.ImportAssets(a.currentUserID(), importID, ip)

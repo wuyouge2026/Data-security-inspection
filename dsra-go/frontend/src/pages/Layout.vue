@@ -93,8 +93,9 @@ let idleTimer = null;
 function resetIdleTimer() {
   if (idleTimer) clearTimeout(idleTimer);
   if (!store.user) return;
-  idleTimer = setTimeout(() => {
+  idleTimer = setTimeout(async () => {
     idleMsg.value = `已闲置超过 ${IDLE_TIMEOUT_MINUTES} 分钟，请重新登录`;
+    try { await api.logout(); } catch (e) { /* 后端会话失效即可，前端必须回登录页 */ }
     store.user = null; // 回登录页
   }, IDLE_TIMEOUT_MINUTES * 60 * 1000);
 }
@@ -161,7 +162,8 @@ async function submitPwd() {
     pwdMsg.value = e.message;
   }
 }
-function logout() {
+async function logout() {
+  try { await api.logout(); } catch (e) { /* 忽略：后端已尽力失效会话 */ }
   store.user = null;
   store.forceChangePassword = false;
 }
