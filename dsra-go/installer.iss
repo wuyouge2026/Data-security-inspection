@@ -41,7 +41,12 @@ UninstallDisplayIcon={app}\DSRA-Go.exe
 ; 与 Python 版（DSRA 安装目录）并行安装互不干扰：本版独立目录与独立 data/
 
 [Languages]
+; 中文语言包为非官方翻译（官方安装不含）：存在则中文界面，缺失回退英文（守卫防编译失败）
+#if FileExists(AddBackslash(CompilerPath) + "Languages\\ChineseSimplified.isl")
 Name: "chs"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+#else
+Name: "en"; MessagesFile: "compiler:Default.isl"
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "附加任务："

@@ -126,8 +126,11 @@ try {
 Write-Host ("ZIP: {0} ({1:N1} MB)" -f $zip, ((Get-Item $zip).Length / 1MB))
 
 Write-Host "== [7/7] Inno Setup installer (optional) ==" -ForegroundColor Cyan
-$iscc = @("C:\Program Files (x86)\Inno Setup 6\ISCC.exe", "C:\Program Files\Inno Setup 6\ISCC.exe") |
-    Where-Object { Test-Path $_ } | Select-Object -First 1
+$iscc = @(
+	"C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+	"C:\Program Files\Inno Setup 6\ISCC.exe",
+	(Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe") # 用户目录安装（winget 默认）
+) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if ($SkipInstaller) {
     Write-Host "skipped by parameter"
 } elseif ($iscc) {
