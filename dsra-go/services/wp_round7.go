@@ -27,12 +27,12 @@ type EnumerationService struct {
 
 // EnumerateRequest 枚举请求。
 type EnumerationRequest struct {
-	Component string `json:"component"` // mysql_scan | pg_scan | kingbase_scan
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Database  string `json:"database,omitempty"`
+	Component string           `json:"component"` // mysql_scan | pg_scan | kingbase_scan
+	Host      string           `json:"host"`
+	Port      int              `json:"port"`
+	Database  string           `json:"database,omitempty"`
 	Accounts  []map[string]any `json:"accounts,omitempty"`
-	ScopeRef  string `json:"scope_ref"` // 授权范围凭证（主动探测红线，与层次B/抓包口径一致）
+	ScopeRef  string           `json:"scope_ref"` // 授权范围凭证（主动探测红线，与层次B/抓包口径一致）
 }
 
 // EnumerateAndDraft 枚举库表列并自动转结构化资产台账草稿（status 语义沿用台账；
@@ -55,11 +55,11 @@ func (s *EnumerationService) EnumerateAndDraft(userID, projectID int64, req Enum
 		return nil, fmt.Errorf("枚举组件执行失败: %w", err)
 	}
 	var resp struct {
-		OK        bool             `json:"ok"`
-		Error     string           `json:"error,omitempty"`
-		Diagnostic string          `json:"diagnostic,omitempty"`
-		Databases []string         `json:"databases,omitempty"`
-		Tables    []struct {
+		OK         bool     `json:"ok"`
+		Error      string   `json:"error,omitempty"`
+		Diagnostic string   `json:"diagnostic,omitempty"`
+		Databases  []string `json:"databases,omitempty"`
+		Tables     []struct {
 			Database string `json:"database"`
 			Table    string `json:"table"`
 			Columns  []struct {

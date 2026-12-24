@@ -68,6 +68,11 @@ func (s *RiskService) List(projectID int64, dimension string) ([]*models.Risk, e
 // Analyze 风险分析：乘积法评分入库（生产库口径）+ 标准定性矩阵即时计算（主评价路径）。
 // 自动计算结果仍为草稿，须经评估员确认（写审计）。
 func (s *RiskService) Analyze(userID int64, riskID int64, hazard, likelihood int, ip string) (*AnalysisOutcome, error) {
+	// 修复 P2：与 AnalyzeBatch 同口径校验（此前越界值原样入库，报告按钳制值
+	// 计算但危害/可能性名称 map 越界返回空串，第 7 章出现空单元格且不自洽）
+	if hazard < 1 || hazard > 5 || likelihood < 1 || likelihood > 3 {
+		return nil, fmt.Errorf("参数越界：危害 1-5 / 可能性 1-3")
+	}
 	if _, err := s.repo.GetRisk(riskID); err != nil {
 		return nil, err
 	}

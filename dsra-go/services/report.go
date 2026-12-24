@@ -185,8 +185,8 @@ func (d *ReportData) toReportgen() *reportgen.AssessmentReport {
 			_, _, std := riskengine.AssessStandard(a.HazardLevel, a.Likelihood)
 			out.Analysis = append(out.Analysis, []string{
 				seq, name,
-				riskengine.HazardLevelNames[a.HazardLevel],
-				riskengine.LikelihoodLevelNames[a.Likelihood],
+				riskengine.GetHazardLevelName(a.HazardLevel),
+				riskengine.GetLikelihoodLevelName(a.Likelihood),
 				fmt.Sprintf("%.0f", a.RiskScore), std,
 			})
 			levelCounts[std]++

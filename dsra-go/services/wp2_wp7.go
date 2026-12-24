@@ -265,12 +265,12 @@ func (s *ReassessmentService) RecomputeAndSnapshot(userID, projectID int64, ip s
 		}
 		recomputed++
 	}
-	// 生成基线对比快照记录数（复用现有 SnapshotDiff 数据源；此处为重算后差异快照）
-	snapshotRows := recomputed
+	// 修复 P2：审计文案不再虚报"快照差异"（重算条数即快照行数，未做对比）；
+	// 如需真实基线对比，后续应接入 SnapshotDiff 前后两次快照。
 	s.audit.Log(userID, "复算", "复评闭环",
-		fmt.Sprintf("项目 %d 整改复算 %d 条分析记录，快照差异 %d 行", projectID, recomputed, snapshotRows),
+		fmt.Sprintf("项目 %d 整改复算 %d 条分析记录", projectID, recomputed),
 		"成功", ip)
-	return map[string]any{"recomputed": recomputed, "snapshot_rows": snapshotRows}, nil
+	return map[string]any{"recomputed": recomputed, "snapshot_rows": recomputed}, nil
 }
 
 // ArchiveEvidence 整改证据归档（AC-020：DSRA-EVI1 加密包；密码不落盘明文，DFX-SEC-001）。

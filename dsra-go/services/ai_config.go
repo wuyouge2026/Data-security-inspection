@@ -26,12 +26,12 @@ import (
 
 // AIConfig AI 模型配置（data/ai_config.json）。
 type AIConfig struct {
-	NLPModelDir     string `json:"nlp_model_dir"`     // 空 = 默认探测
-	NLPSmartEnabled bool   `json:"nlp_smart_enabled"` // 风险智能评定开关
-	LLMAPIBase      string `json:"llm_api_base"`      // 空 = 本地 Ollama 默认
-	LLMModel        string `json:"llm_model"`         // 空 = qwen2.5:7b
-	LLMAPIKey       string `json:"llm_api_key"`       // 云端模式用；本地留空
-	LLMEnabled      bool   `json:"llm_enabled"`       // LLM 生成类能力开关（默认关闭）
+	NLPModelDir     string `json:"nlp_model_dir"`       // 空 = 默认探测
+	NLPSmartEnabled bool   `json:"nlp_smart_enabled"`   // 风险智能评定开关
+	LLMAPIBase      string `json:"llm_api_base"`        // 空 = 本地 Ollama 默认
+	LLMModel        string `json:"llm_model"`           // 空 = qwen2.5:7b
+	LLMAPIKey       string `json:"llm_api_key"`         // 云端模式用；本地留空
+	LLMEnabled      bool   `json:"llm_enabled"`         // LLM 生成类能力开关（默认关闭）
 	LLMTimeoutSec   int    `json:"llm_timeout_seconds"` // 对话超时秒数（0/缺省 = 90）
 	UpdatedAt       string `json:"updated_at,omitempty"`
 }
