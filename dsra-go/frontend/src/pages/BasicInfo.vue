@@ -116,7 +116,7 @@ async function removeMember(id) {
   refreshMembers();
 }
 
-if (store.projectId) { refreshMembers(); loadReportHistory(); }
+if (store.projectId) { refreshMembers(); }
 </script>
 
 <template>

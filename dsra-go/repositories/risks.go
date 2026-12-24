@@ -34,8 +34,14 @@ func (r *RiskRepo) CreateRisk(p *models.Risk) (int64, error) {
 	return res.LastInsertId()
 }
 
+// riskCols 可空文本列 COALESCE：修复 NULL 扫描进 string 报
+// "converting NULL to string is unsupported"（前端 UNHANDLED REJECTION，风险处置页崩溃）。
 const riskCols = `id, project_id, risk_dimension, risk_category, risk_description, risk_source,
-	affected_assets, current_measures, risk_type, related_activities, created_at, created_by`
+	COALESCE(affected_assets,'') AS affected_assets,
+	COALESCE(current_measures,'') AS current_measures,
+	COALESCE(risk_type,'') AS risk_type,
+	COALESCE(related_activities,'') AS related_activities,
+	created_at, created_by`
 
 func scanRisk(row interface{ Scan(...any) error }) (*models.Risk, error) {
 	r := &models.Risk{}
