@@ -182,6 +182,7 @@ func (s *Services) Bootstrap(dataDir string) error {
 			s.System.SetDBPath(filepath.Join(dataDir, "dsra-go.db"))
 			s.EvidenceImports.SetDBPath(filepath.Join(dataDir, "dsra-go.db"))
 			s.LayerB.SetDBPath(filepath.Join(dataDir, "dsra-go.db"))
+			s.Audits.SetAnchorPath(filepath.Join(dataDir, "audit_anchor"))
 		}
 		// 策略模板注入（Depth/LayerB/Policy 共用规则目录解析）
 		rulesDirFn := func() string {

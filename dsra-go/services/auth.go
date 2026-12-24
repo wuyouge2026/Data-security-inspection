@@ -21,7 +21,10 @@ type AuditService struct{ repo *repositories.AuditRepo }
 // operation_logs.user_id 为 NOT NULL + 外键，直插 0 必然约束失败导致整条日志
 // 静默丢失（曾致登录失败/锁定类安全事件查无审计）。系统账户 is_active=0
 // 且口令哈希不可校验，无法用于登录。
+// ip 固化为 127.0.0.1（修复 P3：单机口径下操作 IP 恒为本机，不信任前端传参——
+// 传参可任意伪造削弱审计可信度）。
 func (a *AuditService) Log(userID int64, opType, module, content, result, ip string) {
+	ip = "127.0.0.1"
 	if userID <= 0 {
 		if sid, err := a.repo.EnsureSystemAuditUser(); err == nil {
 			userID = sid
@@ -29,6 +32,9 @@ func (a *AuditService) Log(userID int64, opType, module, content, result, ip str
 	}
 	_ = a.repo.LogOperation(userID, opType, module, content, result, ip)
 }
+
+// SetAnchorPath 设置审计链外置锚点文件路径（Bootstrap 注入）。
+func (a *AuditService) SetAnchorPath(p string) { a.repo.SetAnchorPath(p) }
 
 // Query 分页查询日志。
 func (a *AuditService) Query(q repositories.QueryLogQuery) ([]*models.OperationLog, int, error) {

@@ -1,6 +1,7 @@
 package services
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -68,11 +69,17 @@ func (s *EvidenceService) AddEvidence(userID int64, projectID, resultID int64,
 	if err := crypto.WriteEncryptedFile(dst, raw, s.dataKey()); err != nil {
 		return nil, fmt.Errorf("证据加密落盘失败: %w", err)
 	}
+	// 修复 P2：记录密文 SHA-256（0013），读取时校验——无认证 AES-CBC 下
+	// 落盘文件被篡改不再无留痕。
+	sum, herr := fileSHA256(dst)
+	if herr != nil {
+		return nil, fmt.Errorf("计算证据完整性哈希失败: %w", herr)
+	}
 	m := &models.EvidenceMaterial{
 		ProjectID: projectID, ResultID: resultID,
 		FileName: base, FilePath: dst,
 		FileSize: int64(len(raw)), FileType: strings.ToLower(filepath.Ext(base)),
-		UploadedBy: userID,
+		UploadedBy: userID, FileSHA256: sum,
 	}
 	id, err := s.repo.SaveEvidenceMaterial(m)
 	if err != nil {
@@ -92,8 +99,28 @@ func (s *EvidenceService) ListByResult(resultID int64) ([]*models.EvidenceMateri
 }
 
 // ReadDecrypted 读取证据文件明文（历史明文文件原样返回；历史默认口令加密文件自动兼容）。
+// 修复 P2：登记过 SHA-256 的材料先校验密文完整性，被篡改/损坏时拒绝读取。
 func (s *EvidenceService) ReadDecrypted(m *models.EvidenceMaterial) ([]byte, error) {
+	if m.FileSHA256 != "" {
+		sum, err := fileSHA256(m.FilePath)
+		if err != nil {
+			return nil, fmt.Errorf("证据文件不可读: %w", err)
+		}
+		if sum != strings.ToLower(m.FileSHA256) {
+			return nil, fmt.Errorf("证据文件完整性校验失败（可能被篡改或损坏）：%s", m.FileName)
+		}
+	}
 	return crypto.ReadEncryptedFileCompat(m.FilePath, s.dataKey())
+}
+
+// fileSHA256 计算文件 SHA-256（十六进制小写）。
+func fileSHA256(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return fmt.Sprintf("%x", sum), nil
 }
 
 func sanitizeName(name string) string {

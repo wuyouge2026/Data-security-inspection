@@ -250,6 +250,7 @@ type EvidenceMaterial struct {
 	FileType   string     `json:"file_type,omitempty"`
 	UploadTime *time.Time `json:"upload_time,omitempty"`
 	UploadedBy int64      `json:"uploaded_by,omitempty"`
+	FileSHA256 string     `json:"file_sha256,omitempty"` // 密文文件完整性哈希（0013 迁移；空 = 历史数据跳过校验）
 }
 
 // TechCheckResult 技术核查结果（tech_check_results 表；自动判定仅为草稿）

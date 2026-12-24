@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,10 +18,18 @@ import (
 )
 
 // AuditRepo 操作日志仓储（operation_logs 表）。
-type AuditRepo struct{ db *sql.DB }
+type AuditRepo struct {
+	db         *sql.DB
+	anchorPath string // 外置链锚点文件（可选；Bootstrap 注入 data/audit_anchor）
+}
 
 // NewAuditRepo 构造。
 func NewAuditRepo(db *sql.DB) *AuditRepo { return &AuditRepo{db: db} }
+
+// SetAnchorPath 设置外置链锚点文件路径（修复 P2：链哈希无密钥无外部锚点，
+// 能写库的攻击者可整链重算伪造校验通过；最新 self_hash 落库外文件后，
+// 整链重写将与锚点不符而被检出）。空路径 = 不启用（既有测试兼容）。
+func (r *AuditRepo) SetAnchorPath(p string) { r.anchorPath = p }
 
 // EnsureSystemAuditUser 返回系统审计账户 id（幂等创建）。用于 user_id<=0 的
 // 系统事件落库：账户 is_active=0 且口令哈希不可校验，仅供外键引用，无法登录。
@@ -80,6 +90,12 @@ func (r *AuditRepo) LogOperation(userID int64, opType, module, content, result, 
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("insert operation log: commit: %w", err)
+	}
+	// 外置锚点同步（best-effort，失败不影响日志写入）
+	if r.anchorPath != "" {
+		if merr := os.MkdirAll(filepath.Dir(r.anchorPath), 0o700); merr == nil {
+			_ = os.WriteFile(r.anchorPath, []byte(selfHash), 0o600)
+		}
 	}
 	return nil
 }
@@ -143,6 +159,7 @@ func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
 	defer rows.Close()
 	res := &AuditChainVerifyResult{OK: true, Errors: []string{}}
 	prev := ""
+	last := ""
 	first := true
 	for rows.Next() {
 		var id, userID int64
@@ -180,9 +197,20 @@ func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
 			res.Errors = append(res.Errors, fmt.Sprintf("条目 %d self_hash 不匹配（内容被改动）", id))
 		}
 		prev = selfHash
+		last = selfHash
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	// 外置锚点比对：库内最新 self_hash 与库外锚点文件不符 → 整链可能被重写伪造
+	if r.anchorPath != "" {
+		if ab, aerr := os.ReadFile(r.anchorPath); aerr == nil {
+			anchor := strings.TrimSpace(string(ab))
+			if anchor != "" && anchor != last {
+				res.OK = false
+				res.Errors = append(res.Errors, "外置锚点与库内最新哈希不一致（可能整链被重写伪造）")
+			}
+		}
 	}
 	return res, nil
 }
@@ -410,9 +438,9 @@ func (r *EvidenceRepo) SaveEvidenceMaterial(m *models.EvidenceMaterial) (int64, 
 		uploadedBy = m.UploadedBy
 	}
 	res, err := r.db.Exec(`INSERT INTO evidence_materials
-		(project_id, result_id, file_name, file_path, file_size, file_type, uploaded_by)
-		VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		m.ProjectID, m.ResultID, m.FileName, m.FilePath, m.FileSize, m.FileType, uploadedBy)
+		(project_id, result_id, file_name, file_path, file_size, file_type, uploaded_by, file_sha256)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.ProjectID, m.ResultID, m.FileName, m.FilePath, m.FileSize, m.FileType, uploadedBy, m.FileSHA256)
 	if err != nil {
 		return 0, err
 	}
@@ -422,7 +450,7 @@ func (r *EvidenceRepo) SaveEvidenceMaterial(m *models.EvidenceMaterial) (int64, 
 // ListEvidenceMaterials 按访谈结果列出材料。
 func (r *EvidenceRepo) ListEvidenceMaterials(resultID int64) ([]*models.EvidenceMaterial, error) {
 	rows, err := r.db.Query(`SELECT id, project_id, result_id, file_name, file_path,
-		file_size, file_type, upload_time, uploaded_by
+		file_size, file_type, upload_time, uploaded_by, COALESCE(file_sha256,'')
 		FROM evidence_materials WHERE result_id = ? ORDER BY id`, resultID)
 	if err != nil {
 		return nil, err
@@ -434,10 +462,12 @@ func (r *EvidenceRepo) ListEvidenceMaterials(resultID int64) ([]*models.Evidence
 		var fsize sql.NullInt64
 		var ftype sql.NullString
 		var uploadedBy sql.NullInt64
+		var fsha sql.NullString
 		if err := rows.Scan(&m.ID, &m.ProjectID, &m.ResultID, &m.FileName, &m.FilePath,
-			&fsize, &ftype, &m.UploadTime, &uploadedBy); err != nil {
+			&fsize, &ftype, &m.UploadTime, &uploadedBy, &fsha); err != nil {
 			return nil, err
 		}
+		m.FileSHA256 = fsha.String
 		if fsize.Valid {
 			m.FileSize = fsize.Int64
 		}
