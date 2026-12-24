@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"dsra-go/crypto"
@@ -21,6 +22,7 @@ import (
 //   - 逐条人工复核：confirmed 后 fail/partial 类 finding 自动生成风险识别记录
 //     （RiskSource 携带证据溯源锚点），pass/not_found 仅记录"已核对无风险"；
 //   - 资产清单可一键填充数据资产台账（结构化资产表）。
+//
 // 加密密钥：与 EvidenceService 共用随机数据密钥（data/evidence/.evidence_key）。
 type EvidenceImportService struct {
 	repo     *repositories.EvidenceImportRepo
@@ -29,6 +31,7 @@ type EvidenceImportService struct {
 	projects *repositories.ProjectRepo
 	audit    *AuditService
 	dbPath   string
+	keyMu    sync.Mutex // 保护 key 懒加载（修复 P2 并发首用数据竞争）
 	key      []byte
 }
 
@@ -172,6 +175,8 @@ func (s *EvidenceImportService) evidenceImportDir() string {
 
 // dataKey 随机数据密钥（与 EvidenceService 同一密钥文件，懒加载共享）。
 func (s *EvidenceImportService) dataKey() []byte {
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
 	if s.key != nil {
 		return s.key
 	}

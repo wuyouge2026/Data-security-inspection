@@ -104,7 +104,10 @@ func LoadOrCreateDataKey(keyPath string) ([]byte, error) {
 		// 存在但读不了（权限/IO）：同样禁止覆盖重生成
 		return nil, fmt.Errorf("证据密钥文件存在但不可读（拒绝覆盖重生成）: %w", err)
 	}
-	// 密钥确实不存在：首次创建
+	// 密钥确实不存在：首次创建（修复 P2 并发首用竞态）
+	// 以 O_CREATE|O_EXCL 独占创建：并发首用时只有一方成功写入，另一方回读
+	// 获胜方的密钥——此前双方各自生成随机密钥互相覆盖，输方用它自己的密钥
+	// 加密落盘而磁盘上是另一把密钥，该证据文件永久无法解密。
 	k, err := GenerateDataKey()
 	if err != nil {
 		return nil, err
@@ -112,8 +115,32 @@ func LoadOrCreateDataKey(keyPath string) ([]byte, error) {
 	if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(keyPath, k, 0o600); err != nil {
-		return nil, fmt.Errorf("保存证据加密密钥失败: %w", err)
+	f, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		if os.IsExist(err) {
+			return readValidDataKey(keyPath) // 并发对手已创建：回读其密钥
+		}
+		return nil, fmt.Errorf("创建证据加密密钥失败: %w", err)
+	}
+	if _, werr := f.Write(k); werr != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("写入证据加密密钥失败: %w", werr)
+	}
+	if cerr := f.Close(); cerr != nil {
+		return nil, fmt.Errorf("关闭证据加密密钥文件失败: %w", cerr)
+	}
+	// 写后回读校验（防半写）：长度不符即 fail-closed，交给上方损坏分支处置
+	return readValidDataKey(keyPath)
+}
+
+// readValidDataKey 读取并校验密钥文件长度。
+func readValidDataKey(keyPath string) ([]byte, error) {
+	k, err := os.ReadFile(keyPath)
+	if err != nil {
+		return nil, err
+	}
+	if len(k) != dataKeyFileLen {
+		return nil, fmt.Errorf("证据密钥长度异常（%d，应为 %d）", len(k), dataKeyFileLen)
 	}
 	return k, nil
 }

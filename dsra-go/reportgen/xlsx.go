@@ -39,6 +39,11 @@ func SaveAssessmentReportXLSX(r *AssessmentReport, path string) error {
 		for ri, row := range rows {
 			for ci, v := range row {
 				cell, _ := excelize.CoordinatesToCellName(ci+1, ri+2)
+				// 修复 P2：excelize 单元格文本上限 32767 字符，超长时 SetCellValue
+				// 报错被丢弃 → 单元格静默变空。改按 rune 截断（保留数据且截断可见）。
+				if runes := []rune(v); len(runes) > 32000 {
+					v = string(runes[:32000])
+				}
 				_ = f.SetCellValue(sheet, cell, v)
 			}
 		}

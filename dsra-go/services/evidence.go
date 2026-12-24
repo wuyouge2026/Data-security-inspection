@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"dsra-go/crypto"
@@ -21,8 +22,9 @@ import (
 type EvidenceService struct {
 	repo   *repositories.EvidenceRepo
 	audit  *AuditService
-	dbPath string // 证据目录根（如 data）；空则默认 "data"
-	key    []byte // 随机数据密钥（Bootstrap 注入；nil 时懒加载）
+	dbPath string     // 证据目录根（如 data）；空则默认 "data"
+	keyMu  sync.Mutex // 保护 key 懒加载（修复 P2：并发首用数据竞争）
+	key    []byte     // 随机数据密钥（Bootstrap 注入；nil 时懒加载）
 }
 
 func (s *EvidenceService) evidenceDir() string {
@@ -35,6 +37,8 @@ func (s *EvidenceService) evidenceDir() string {
 
 // dataKey 当前随机数据密钥（懒加载；失败时回退默认派生密钥保证主流程不断）。
 func (s *EvidenceService) dataKey() []byte {
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
 	if s.key != nil {
 		return s.key
 	}

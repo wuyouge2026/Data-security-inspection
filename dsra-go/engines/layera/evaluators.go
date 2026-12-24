@@ -191,9 +191,9 @@ func evalKvRule(rule map[string]any, f *facts) CheckFinding {
 				verdict = engines.VerdictPass
 			}
 			if verdict == engines.VerdictFail {
-				pt, has := rule["partial_threshold"]
-				if has {
-					pth := pt.(float64)
+				// 修复 P2：partial_threshold 若为非数值（规则包数据缺陷），
+				// 无保护类型断言会 panic 且该调用链无 recover（整个应用崩溃）。
+				if pth, has := numericField(rule, "partial_threshold"); has {
 					if (op == "ge" && num >= pth) || (op == "le" && num <= pth) {
 						verdict = engines.VerdictPartial
 					}
@@ -550,4 +550,25 @@ func parseCivil(s string) (int, int, int) {
 	m, _ := strconv.Atoi(parts[1])
 	d, _ := strconv.Atoi(parts[2])
 	return y, m, d
+}
+
+// numericField 安全读取规则字段中的数值（float64 直取；数值字符串解析；
+// 其余类型返回 has=false）。修复：原先 pt.(float64) 无保护断言，规则包
+// 含非数值 partial_threshold 时 panic 且调用链无 recover（应用崩溃）。
+func numericField(rule map[string]any, key string) (float64, bool) {
+	v, ok := rule[key]
+	if !ok {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case int:
+		return float64(n), true
+	case string:
+		if f, err := strconv.ParseFloat(strings.TrimSpace(n), 64); err == nil {
+			return f, true
+		}
+	}
+	return 0, false
 }

@@ -551,8 +551,9 @@ func (p *reportPDF) flowChart(title string, nodes, edges [][]string) {
 		p.pdf.Rect(cx, cy, nodeW, nodeH, "FD")
 		p.pdf.SetFont("SimHei", "", 8.5)
 		label := name
-		if len(label) > 12 {
-			label = label[:12]
+		// 修复 P2：按字节截断 UTF-8 会切在 rune 中间产生乱码，改按 rune 截断
+		if runes := []rune(label); len(runes) > 12 {
+			label = string(runes[:12])
 		}
 		p.pdf.Text(cx+4, cy+nodeH/2+2.5, label)
 	}
