@@ -46,8 +46,9 @@ func ensureSingleInstance() {
 	// 句柄不 CloseHandle：保持持锁至进程退出（内核自动回收）
 }
 
-// Version 语义化版本（开发方案 1.4）
-const Version = "2.0.0-dev"
+// Version 语义化版本（开发方案 1.4）。
+// 发布构建经 -ldflags "-X main.Version=x.y.z" 注入；默认值仅用于源码运行/调试。
+var Version = "2.0.0-dev"
 
 // anchorDataDir 数据目录锚定：把进程 cwd 固定到 data/ 所在目录，消除启动方式差异。
 // 解析顺序：① DSRA_DATA_DIR 环境变量（显式指定）→ ② exe 目录或其上级含 data/

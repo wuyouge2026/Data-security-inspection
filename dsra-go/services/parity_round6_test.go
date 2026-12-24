@@ -130,8 +130,13 @@ func TestBatchAnalyze(t *testing.T) {
 		ProjectID: pid, RiskDimension: "数据安全管理", RiskCategory: "制度",
 		RiskDescription: "制度缺失", RiskSource: "访谈",
 	}, "")
-	// rid1 分析（可能性超限值 9 → 钳制验证）
-	if _, err := svc.Risks.Analyze(admin.ID, rid1, 4, 9, ""); err != nil {
+	// rid1 分析（可能性超限值 9 → 钳制验证）。
+	// 修复后 Analyze 拒绝越界输入（与 AnalyzeBatch 同口径），改由仓储直写
+	// 越界值模拟历史数据，验证目标不变：BatchAnalyze 重算时对库内越界值钳制。
+	if _, err := svc.Risks.Analyze(admin.ID, rid1, 4, 3, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Risks.repo.UpsertAnalysis(rid1, 4, 9, 20, "high", admin.ID); err != nil {
 		t.Fatal(err)
 	}
 	// rid2 只识别不分析

@@ -24,7 +24,8 @@ Pop-Location
 Write-Host "== [2/7] go production build ==" -ForegroundColor Cyan
 go vet ./...
 if ($LASTEXITCODE -ne 0) { throw "go vet failed" }
-go build -tags desktop,production -o build/bin/DSRA-Go.exe .
+# 版本注入：main.Version 与交付物/安装包口径一致（修复四处版本口径漂移）
+go build -tags desktop,production -ldflags "-X main.Version=$Version" -o build/bin/DSRA-Go.exe .
 if ($LASTEXITCODE -ne 0) { throw "exe build failed" }
 
 Write-Host "== [3/7] release layout ==" -ForegroundColor Cyan
@@ -130,7 +131,8 @@ $iscc = @("C:\Program Files (x86)\Inno Setup 6\ISCC.exe", "C:\Program Files\Inno
 if ($SkipInstaller) {
     Write-Host "skipped by parameter"
 } elseif ($iscc) {
-    & $iscc (Join-Path $goRoot "installer.iss")
+    # 版本口径联动：iss 由 /D 注入同一版本（iss 内 #ifndef 回退默认 2.0.0）
+    & $iscc "/DMyAppVersion=$Version" (Join-Path $goRoot "installer.iss")
     if ($LASTEXITCODE -ne 0) { throw "ISCC compile failed" }
     Write-Host ("installer output: release\DSRA-Go-v{0}-setup.exe" -f $Version)
 } else {

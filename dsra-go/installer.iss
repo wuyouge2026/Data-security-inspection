@@ -12,16 +12,25 @@
 
 #define MyAppName "单机版数据安全风险评估软件"
 #define MyAppNameEn "DSRA-Go"
+; 版本口径：构建脚本经 iscc /DMyAppVersion=x.y.z 注入；直接编译时回退默认值
+#ifndef MyAppVersion
 #define MyAppVersion "2.0.0"
+#endif
 #define MyAppPublisher "数据安全风险评估软件开发组"
 #define ReleaseDir "release\DSRA-Go-v" + MyAppVersion
 
 [Setup]
-AppId={{8E6C1D42-7A55-4B0E-9C21-DSRAGO202601}
+; AppId 使用合法 GUID（原值含非 hex 字符 DSRAGO202601，形似 GUID 而非 GUID，
+; 资产扫描/软件清单工具可能识别异常）
+AppId={{8C75AA32-BA52-4ED9-8AEA-9C9556ACB683}
 AppName={#MyAppName}（{#MyAppNameEn}）
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\{#MyAppNameEn}
+; 修复 P1：应用把数据写入安装目录 data\，装进 Program Files 后标准用户无写权限
+; 导致启动即失败；改装用户目录（PrivilegesRequired=lowest）与数据目录设计自洽，
+; 卸载保留 data\ 的策略不变。
+PrivilegesRequired=lowest
+DefaultDirName={localappdata}\{#MyAppNameEn}
 DefaultGroupName={#MyAppName}
 OutputDir=release
 OutputBaseFilename=DSRA-Go-v{#MyAppVersion}-setup
