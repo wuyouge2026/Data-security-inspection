@@ -29,6 +29,8 @@ type LLMClient struct {
 	cmd      *exec.Cmd
 	stdin    interface{ Write([]byte) (int, error) }
 	scanner  *bufio.Scanner
+	lines    chan string   // sidecar 输出行（reader goroutine 供给；修复阻塞读挂死）
+	done     chan struct{} // Close 时关闭，解除 reader 阻塞
 	ready    bool
 	lastErr  string
 	Disabled bool
@@ -109,28 +111,36 @@ func NewLLMClient(apiBase, model, apiKey string, timeoutSec int) (*LLMClient, er
 		APIBase: apiBase, Model: model, TimeoutSec: timeoutSec,
 	}
 	c.scanner.Buffer(make([]byte, 1024*1024), 8*1024*1024)
+	// 修复 P2：同 NLP 客户端——reader goroutine 供行 + select 超时，挂起无输出
+	// 时 Scan() 不再永久阻塞。
+	c.done = make(chan struct{})
+	c.lines = make(chan string, 16)
+	go func() {
+		defer close(c.lines)
+		for c.scanner.Scan() {
+			select {
+			case c.lines <- c.scanner.Text():
+			case <-c.done:
+				return
+			}
+		}
+	}()
 
 	// ready 握手（sidecar 启动即输出 ready 行，无需加载模型——快）
-	started := time.Now()
 	for {
-		if time.Since(started) > time.Duration(timeoutSec)*time.Second {
+		line, rerr := c.readLine(time.Duration(timeoutSec) * time.Second)
+		if rerr != nil {
 			c.Disabled = true
-			c.lastErr = "sidecar 启动超时（30s）"
+			c.lastErr = "sidecar 启动退出/超时"
 			_ = cmd.Process.Kill()
-			return c, fmt.Errorf("LLM sidecar 启动超时")
-		}
-		if !c.scanner.Scan() {
-			c.Disabled = true
-			c.lastErr = "sidecar 启动输出中断"
-			_ = cmd.Process.Kill()
-			return c, fmt.Errorf("LLM sidecar 启动输出中断")
+			return c, fmt.Errorf("LLM sidecar 启动失败（%v）", rerr)
 		}
 		var ev struct {
 			OK    bool   `json:"ok"`
 			Event string `json:"event"`
 			Error string `json:"error"`
 		}
-		if json.Unmarshal(c.scanner.Bytes(), &ev) != nil {
+		if json.Unmarshal([]byte(line), &ev) != nil {
 			continue
 		}
 		if ev.Event == "ready" && ev.OK {
@@ -141,6 +151,23 @@ func NewLLMClient(apiBase, model, apiKey string, timeoutSec int) (*LLMClient, er
 			c.Disabled = true
 			c.lastErr = ev.Error
 			return c, fmt.Errorf("LLM sidecar 加载失败: %s", ev.Error)
+		}
+	}
+}
+
+// readLine 从 reader goroutine 取一行；超时/EOF 返回错误（调用方置 Disabled 降级）。
+func (c *LLMClient) readLine(timeout time.Duration) (string, error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case line, ok := <-c.lines:
+			if !ok {
+				return "", fmt.Errorf("sidecar 输出中断")
+			}
+			return line, nil
+		case <-timer.C:
+			return "", fmt.Errorf("sidecar 响应超时")
 		}
 	}
 }
@@ -164,17 +191,12 @@ func (c *LLMClient) Chat(system, prompt string, maxTokens int) (string, error) {
 		c.lastErr = err.Error()
 		return "", err
 	}
-	deadline := time.Now().Add(time.Duration(c.TimeoutSec) * time.Second)
 	for {
-		if time.Now().After(deadline) {
+		line, rerr := c.readLine(time.Duration(c.TimeoutSec) * time.Second)
+		if rerr != nil {
 			c.Disabled = true
-			c.lastErr = "chat 超时"
-			return "", fmt.Errorf("LLM chat 超时（%ds）", c.TimeoutSec)
-		}
-		if !c.scanner.Scan() {
-			c.Disabled = true
-			c.lastErr = "sidecar 输出中断"
-			return "", fmt.Errorf("LLM sidecar 输出中断")
+			c.lastErr = rerr.Error()
+			return "", fmt.Errorf("LLM chat 失败: %w", rerr)
 		}
 		var resp struct {
 			OK        bool   `json:"ok"`
@@ -182,7 +204,7 @@ func (c *LLMClient) Chat(system, prompt string, maxTokens int) (string, error) {
 			Error     string `json:"error,omitempty"`
 			Degraded  bool   `json:"degraded,omitempty"`
 		}
-		if json.Unmarshal(c.scanner.Bytes(), &resp) != nil {
+		if json.Unmarshal([]byte(line), &resp) != nil {
 			continue // 非 JSON 行跳过
 		}
 		if !resp.OK {
@@ -261,6 +283,13 @@ func (c *LLMClient) Ping() (bool, string, error) {
 func (c *LLMClient) Close() {
 	if c == nil || c.cmd == nil || c.cmd.Process == nil {
 		return
+	}
+	if c.done != nil {
+		select {
+		case <-c.done:
+		default:
+			close(c.done)
+		}
 	}
 	_, _ = c.stdin.Write([]byte(`{"op":"shutdown"}` + "\n"))
 	time.Sleep(200 * time.Millisecond)

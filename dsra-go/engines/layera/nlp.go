@@ -29,9 +29,35 @@ type NLPClient struct {
 	cmd      *exec.Cmd
 	stdin    interface{ Write([]byte) (int, error) }
 	scanner  *bufio.Scanner
+	lines    chan string  // sidecar 输出行（reader goroutine 供给；修复阻塞读挂死）
+	done     chan struct{} // Close 时关闭，解除 reader 阻塞
 	ready    bool
 	lastErr  string
 	Disabled bool // 降级标记（启动失败/连续超时后置位）
+}
+
+// 请求空闲超时（单次响应等待；挂起无输出时 select 可被定时器打断）。
+var (
+	nlpIdleSemantic = 30 * time.Second
+	nlpIdleRisk     = 60 * time.Second
+	nlpIdleMatch    = 90 * time.Second
+)
+
+// readLine 从 reader goroutine 取一行；超时/EOF 返回错误（调用方置 Disabled 降级）。
+func (c *NLPClient) readLine(timeout time.Duration) (string, error) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case line, ok := <-c.lines:
+			if !ok {
+				return "", fmt.Errorf("sidecar 输出中断")
+			}
+			return line, nil
+		case <-timer.C:
+			return "", fmt.Errorf("sidecar 响应超时")
+		}
+	}
 }
 
 // NLPDefaultModelDir 默认模型目录（dsra_software/chinese-roberta-wwm-ext）。
@@ -91,22 +117,36 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 	}
 	c := &NLPClient{cmd: cmd, stdin: stdinPipe, scanner: bufio.NewScanner(stdoutPipe)}
 	c.scanner.Buffer(make([]byte, 0, 256*1024), 8*1024*1024)
+	// 修复 P2：deadline 只在 Scan 之间检查，sidecar 挂起无输出时 Scan() 永久阻塞、
+	// 超时永不触发（曾致评定挂死）。改为 reader goroutine 供行 + select 超时。
+	c.done = make(chan struct{})
+	c.lines = make(chan string, 16)
+	go func() {
+		defer close(c.lines)
+		for c.scanner.Scan() {
+			select {
+			case c.lines <- c.scanner.Text():
+			case <-c.done:
+				return
+			}
+		}
+	}()
 
 	// 等待 ready 事件（模型加载约 24s，超时 120s）
-	deadline := time.Now().Add(120 * time.Second)
-	for time.Now().Before(deadline) {
-		if !c.scanner.Scan() {
+	for {
+		line, rerr := c.readLine(120 * time.Second)
+		if rerr != nil {
 			c.Disabled = true
-			c.lastErr = "sidecar 启动中退出"
+			c.lastErr = "sidecar 启动中退出/超时"
 			_ = cmd.Process.Kill()
-			return c, fmt.Errorf("sidecar 启动失败（加载中退出）")
+			return c, fmt.Errorf("sidecar 启动失败（%v）", rerr)
 		}
 		var ev struct {
 			OK    bool   `json:"ok"`
 			Event string `json:"event"`
 			Error string `json:"error,omitempty"`
 		}
-		if json.Unmarshal(c.scanner.Bytes(), &ev) != nil {
+		if json.Unmarshal([]byte(line), &ev) != nil {
 			continue
 		}
 		if ev.Event == "ready" {
@@ -120,10 +160,6 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 			return c, fmt.Errorf("sidecar 加载失败: %s", ev.Error)
 		}
 	}
-	c.Disabled = true
-	c.lastErr = "sidecar 启动超时（120s）"
-	_ = cmd.Process.Kill()
-	return c, fmt.Errorf("sidecar 启动超时")
 }
 
 // SemanticScore 批量语义打分（单请求含全部文本，减少往返）。
@@ -139,24 +175,19 @@ func (c *NLPClient) SemanticScore(texts []string) ([]NLPScore, error) {
 		c.lastErr = err.Error()
 		return nil, err
 	}
-	deadline := time.Now().Add(30 * time.Second)
 	for {
-		if time.Now().After(deadline) {
+		line, rerr := c.readLine(nlpIdleSemantic)
+		if rerr != nil {
 			c.Disabled = true
-			c.lastErr = "语义打分超时"
-			return nil, fmt.Errorf("语义打分超时（30s）")
-		}
-		if !c.scanner.Scan() {
-			c.Disabled = true
-			c.lastErr = "sidecar 输出中断"
-			return nil, fmt.Errorf("sidecar 输出中断")
+			c.lastErr = rerr.Error()
+			return nil, fmt.Errorf("语义打分失败: %w", rerr)
 		}
 		var resp struct {
 			OK      bool      `json:"ok"`
 			Results []NLPScore `json:"results"`
 			Error   string    `json:"error,omitempty"`
 		}
-		if json.Unmarshal(c.scanner.Bytes(), &resp) != nil {
+		if json.Unmarshal([]byte(line), &resp) != nil {
 			continue // 非 JSON 行（进度输出）跳过
 		}
 		if !resp.OK {
@@ -190,24 +221,19 @@ func (c *NLPClient) RiskAssess(texts []string) ([]RiskAssessment, error) {
 		c.lastErr = err.Error()
 		return nil, err
 	}
-	deadline := time.Now().Add(60 * time.Second)
 	for {
-		if time.Now().After(deadline) {
+		line, rerr := c.readLine(nlpIdleRisk)
+		if rerr != nil {
 			c.Disabled = true
-			c.lastErr = "风险评定超时"
-			return nil, fmt.Errorf("风险评定超时（60s）")
-		}
-		if !c.scanner.Scan() {
-			c.Disabled = true
-			c.lastErr = "sidecar 输出中断"
-			return nil, fmt.Errorf("sidecar 输出中断")
+			c.lastErr = rerr.Error()
+			return nil, fmt.Errorf("风险评定失败: %w", rerr)
 		}
 		var resp struct {
 			OK      bool             `json:"ok"`
 			Results []RiskAssessment `json:"results"`
 			Error   string           `json:"error,omitempty"`
 		}
-		if json.Unmarshal(c.scanner.Bytes(), &resp) != nil {
+		if json.Unmarshal([]byte(line), &resp) != nil {
 			continue // 非 JSON 行跳过
 		}
 		if !resp.OK {
@@ -250,24 +276,19 @@ func (c *NLPClient) SimilarityMatch(in SimilarityMatchInput) ([]MatchResult, err
 		c.lastErr = err.Error()
 		return nil, err
 	}
-	deadline := time.Now().Add(90 * time.Second)
 	for {
-		if time.Now().After(deadline) {
+		line, rerr := c.readLine(nlpIdleMatch)
+		if rerr != nil {
 			c.Disabled = true
-			c.lastErr = "语义匹配超时"
-			return nil, fmt.Errorf("语义匹配超时（90s）")
-		}
-		if !c.scanner.Scan() {
-			c.Disabled = true
-			c.lastErr = "sidecar 输出中断"
-			return nil, fmt.Errorf("sidecar 输出中断")
+			c.lastErr = rerr.Error()
+			return nil, fmt.Errorf("语义匹配失败: %w", rerr)
 		}
 		var resp struct {
 			OK      bool          `json:"ok"`
 			Results []MatchResult `json:"results"`
 			Error   string        `json:"error,omitempty"`
 		}
-		if json.Unmarshal(c.scanner.Bytes(), &resp) != nil {
+		if json.Unmarshal([]byte(line), &resp) != nil {
 			continue
 		}
 		if !resp.OK {
