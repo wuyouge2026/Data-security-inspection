@@ -30,3 +30,12 @@ _test_output.txt
 
 # ===== Fabric 会话产物 =====
 .agents/
+
+# ===== Agent 工具目录（会话产物，不入库） =====
+.project/
+.qagent/
+.qax-fabric/
+
+# ===== 手册截图副本（根目录临时文件） =====
+/18_create_project.png
+/19_change_pwd.png
