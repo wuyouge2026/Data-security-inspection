@@ -30,6 +30,16 @@ go run .
 go build -tags "desktop,production" -o build/bin/DSRA-Go.exe .
 ```
 
+## AI 语义模型获取（可选）
+
+智能评定/语义降噪需要 RoBERTa 模型（hfl/chinese-roberta-wwm-ext，约 400MB）。模型权重不入 Git 仓库，克隆后执行：
+
+```bash
+python scripts/download_model.py
+```
+
+自动按序尝试 ModelScope（国内直连）→ hf-mirror 镜像 → HuggingFace 官方，下载必需文件到 `chinese-roberta-wwm-ext/` 并逐文件校验 SHA-256。未配置模型时 AI 功能自动降级为规则模式，不影响主流程。
+
 ## 目录结构（对应开发方案附录 A）
 
 | 目录 | 职责 | 边界规则 |
