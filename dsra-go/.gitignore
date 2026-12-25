@@ -18,3 +18,9 @@ frontend/dist/
 
 # 测试输出
 testdata/output/
+
+# NLP 模型权重（1.2GB，不入库；本地文件保留，见使用手册 AI 章节模型目录说明）
+chinese-roberta-wwm-ext/pytorch_model.bin
+chinese-roberta-wwm-ext/flax_model.msgpack
+chinese-roberta-wwm-ext/tf_model.h5
+chinese-roberta-wwm-ext/.cache/
