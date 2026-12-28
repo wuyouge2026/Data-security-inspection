@@ -43,6 +43,10 @@ if (Test-Path $rel) {
 New-Item (Join-Path $rel "rules") -ItemType Directory -Force | Out-Null
 Copy-Item (Join-Path $goRoot "build/bin/DSRA-Go.exe") $rel/
 Copy-Item (Join-Path $dsraRoot "rules\*.json") (Join-Path $rel "rules")
+# 分类分级模板库 / Banner 指纹库 / 弱口令字典（子目录整拷：AC-005 模板加载与 LayerB 指纹依赖）
+Copy-Item (Join-Path $dsraRoot "rules\classification_templates") (Join-Path $rel "rules") -Recurse -Force
+Copy-Item (Join-Path $dsraRoot "rules\fingerprints") (Join-Path $rel "rules") -Recurse -Force
+Copy-Item (Join-Path $dsraRoot "rules\weak_passwords.txt") (Join-Path $rel "rules") -ErrorAction SilentlyContinue
 # trust anchor for rulepack verify in release (P2 fix)
 Copy-Item (Join-Path $dsraRoot "rules\rulepack_public.pem") (Join-Path $rel "rules") -ErrorAction SilentlyContinue
 # rules pack manifest (sha256 per rule file; verification via VerifyRulesPack)
