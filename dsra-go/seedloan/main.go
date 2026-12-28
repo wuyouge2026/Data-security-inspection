@@ -7,6 +7,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"hash/fnv"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"dsra-go/core"
 	"dsra-go/models"
+	"dsra-go/repositories"
 	"dsra-go/services"
 )
 
@@ -34,6 +36,7 @@ func main() {
 	techOnly := os.Getenv("SEED_MODE") == "tech"
 	refineMode := os.Getenv("SEED_MODE") == "refine"
 	assetsMode := os.Getenv("SEED_MODE") == "assets"
+	extrasMode := os.Getenv("SEED_MODE") == "extras"
 
 	db, err := core.MustOpen(filepath.Join("data", "dsra-go.db"))
 	if err != nil {
@@ -62,6 +65,8 @@ func main() {
 		refineAll(svc, user, pid)
 	} else if assetsMode {
 		fillAssetLedger(svc, user, pid)
+	} else if extrasMode {
+		fillExtras(svc, user, pid)
 	}
 
 	// ⑬ 报告生成（xlsx 总表 + 主报告 docx/pdf + 技术核查/处置专项）
@@ -663,6 +668,275 @@ func fillAssetLedger(svc *services.Services, user *models.User, pid int64) {
 	fmt.Printf("[4b] 数据资产台账 56 行 OK（结构化10/非结构化6/映射8/赋值8/场景8/流向8/措施8）\n")
 	for _, s := range scores {
 		fmt.Printf("     资产评分 %-16s score=%d level=%s\n", s.AppSystem, s.Score, s.Level)
+	}
+}
+
+// fillExtras 补齐尚无数据的功能模块：证据导入/复核→风险、层次B 内部批次、
+// 现场核查清单、调度任务、评估方案、通信矩阵、KEV 漏洞库（可选）。
+func fillExtras(svc *services.Services, user *models.User, pid int64) {
+	outDir := filepath.Join("reports", "渝州小贷_信贷业务系统评估_20261217")
+	_ = os.MkdirAll(outDir, 0o755)
+
+	// ① 证据导入三批次（敏感数据扫描/TLS 传输/安全基线）
+	assetsA := []models.EvidenceAsset{
+		{IP: "10.16.1.11", Services: []models.EvidenceAssetService{
+			{Port: 3306, Type: "mysql"}, {Port: 8443, Type: "https"}, {Port: 22, Type: "ssh"}}},
+		{IP: "10.16.1.12", Services: []models.EvidenceAssetService{
+			{Port: 9000, Type: "minio"}, {Port: 22, Type: "ssh"}}},
+		{IP: "10.16.2.21", Services: []models.EvidenceAssetService{
+			{Port: 8080, Type: "http"}, {Port: 3307, Type: "mysql"}}},
+	}
+	type bdef struct {
+		name   string
+		bundle *models.EvidenceBundle
+	}
+	bundles := []bdef{
+		{"证据批次A_敏感数据扫描_20261210.json", bundle("1.0", "DSRA-LayerA 敏感数据扫描", "2.0",
+			"2026-12-10T09:30:00+08:00", "LOAN-2026-ASSESS-授权编号A-2026-11-28", "周敏",
+			assetsA, []models.EvidenceFinding{
+				finding("F-A-001", "sensitive_storage", "SENS-IDCARD", "3-2-1-001",
+					target("10.16.1.11", 3306, "loan_db", "cust_credit"), "fail", "high",
+					"征信报告归档表发现身份证号明文存储 6.8 万条，未加密字段 id_card_no", 68210,
+					[]string{"样本1: 5101**********001X（已截脱）", "样本2: 5102**********002W（已截脱）"},
+					"scan_20261210/loan_db.cust_credit.csv"),
+				finding("F-A-002", "sensitive_storage", "SENS-BANKCARD", "3-5-1-002",
+					target("10.16.1.11", 3306, "loan_db", "bank_card"), "fail", "high",
+					"绑定卡表发现银行卡号明文 12.3 万条（2024 年前存量）", 123456,
+					[]string{"样本: 6222**********1234（已截脱）"}, "scan_20261210/loan_db.bank_card.csv"),
+				finding("F-A-003", "sensitive_storage", "SENS-MOBILE", "3-2-1-001",
+					target("10.16.2.21", 3307, "loan_test", "copy_users"), "fail", "high",
+					"测试库发现客户手机号明文 3.2 万条（生产直拷未脱敏）", 32450,
+					[]string{"样本: 138****5678（已截脱）"}, "scan_20261210/loan_test.copy_users.csv"),
+				finding("F-A-004", "sensitive_storage", "SENS-MOBILE", "3-2-1-001",
+					target("10.16.1.11", 3306, "loan_db", "cust_info"), "partial", "medium",
+					"客户表手机号 2026 年起 SM4 加密，2023-2025 存量 41 万条未洗数", 410220,
+					nil, "scan_20261210/loan_db.cust_info.csv"),
+				finding("F-A-005", "sensitive_storage", "SENS-EMAIL", "3-2-1-001",
+					target("10.16.1.11", 3306, "loan_db", "cust_info"), "pass", "",
+					"客户邮箱字段展示层脱敏与存储掩码均符合要求", 0, nil, ""),
+				finding("F-A-006", "weak_password", "PWD-DB-STRONG", "3-1-2-003",
+					target("10.16.1.11", 3306, "loan_db", ""), "pass", "",
+					"核心库账号口令复杂度与定期轮换策略符合基线", 0, nil, ""),
+			})},
+		{"证据批次B_传输TLS核查_20261212.json", bundle("1.0", "DSRA-TLSProbe 传输核查", "1.5",
+			"2026-12-12T14:00:00+08:00", "LOAN-2026-ASSESS-授权编号A-2026-11-28", "周敏",
+			nil, []models.EvidenceFinding{
+				finding("F-B-001", "tls", "TLS-HTTP-CALLBACK", "3-4-2-001",
+					target("sms-gateway.thirdpay.cn", 80, "", ""), "fail", "high",
+					"短信通道回调接口使用明文 HTTP 传输手机号与验证码", 0,
+					[]string{"GET /callback?mobile=138****5678&code=**** HTTP/1.1"}, "pcap_20261212/sms_http.pcapng"),
+				finding("F-B-002", "tls", "TLS-WEAK-CIPHER", "3-4-2-002",
+					target("collect-outsource-a.cn", 22, "", ""), "fail", "medium",
+					"催收外包名单 SFTP 启用 Arcfour 弱加密算法", 0, nil, "ssh_audit_20261212/outsource_a.txt"),
+				finding("F-B-003", "tls", "TLS-OLD-VERSION", "3-4-2-003",
+					target("pay-gateway.thirdpay.cn", 443, "", ""), "partial", "medium",
+					"支付通道为兼容老终端开启 TLS1.0，存在降级风险", 0, nil, "ssl_scan_20261212/pay.txt"),
+				finding("F-B-004", "tls", "TLS-MODERN", "3-4-2-003",
+					target("app.yuzhoudai.com", 443, "", ""), "pass", "",
+					"APP 网关启用 TLS1.3 与 HSTS，配置符合要求", 0, nil, ""),
+			})},
+		{"证据批次C_安全基线核查_20261213.json", bundle("1.0", "DSRA-Baseline 基线核查", "2.1",
+			"2026-12-13T16:20:00+08:00", "LOAN-2026-ASSESS-授权编号A-2026-11-28", "周敏",
+			nil, []models.EvidenceFinding{
+				finding("F-C-001", "config_baseline", "ACCT-SHARED-LOGIN", "3-1-1-002",
+					target("10.16.1.11", 22, "", ""), "fail", "high",
+					"堡垒机发现共享账号 fj-collect01 由 3 名外包催收员共用，违反一人一号", 3,
+					nil, "bastion_20261213/shared_accounts.csv"),
+				finding("F-C-002", "config_baseline", "ACCT-LEAVE-REVOKE", "3-1-1-003",
+					target("10.16.1.11", 22, "", ""), "fail", "high",
+					"3 个离职员工账号超过 7 天未回收，仍可登录核心系统", 3,
+					[]string{"lizhang01（离职 12 天）", "chenjj02（离职 9 天）", "wangl03（离职 8 天）"},
+					"bastion_20261213/leave_accounts.csv"),
+				finding("F-C-003", "config_baseline", "LOG-RETENTION-180D", "3-6-1-001",
+					target("10.16.1.12", 5606, "", ""), "partial", "low",
+					"日志留存 180 天达标，但灾备库日志未纳入集中审计", 0, nil, "log_audit_20261213/dr.txt"),
+				finding("F-C-004", "config_baseline", "PWD-POLICY-90D", "3-1-2-001",
+					target("10.16.1.11", 22, "", ""), "pass", "", "口令 90 天强制轮换策略已启用", 0, nil, ""),
+				finding("F-C-005", "config_baseline", "LOGIN-LOCKOUT-5", "3-1-2-002",
+					target("10.16.1.11", 22, "", ""), "pass", "", "连续失败 5 次锁定 30 分钟策略已启用", 0, nil, ""),
+			})},
+	}
+	nFindings, nSkipped := 0, 0
+	for _, b := range bundles {
+		p := filepath.Join(os.TempDir(), b.name)
+		writeJSON(p, b.bundle)
+		res, err := svc.EvidenceImports.ImportFile(user.ID, pid, p, ip)
+		if err != nil {
+			fatal("证据导入 %s: %v", b.name, err)
+		}
+		nFindings += res.Findings
+		nSkipped += res.Skipped
+	}
+	fmt.Printf("[E1] 证据导入 3 批次 OK  findings=%d skipped=%d（原始件加密留存）\n", nFindings, nSkipped)
+
+	// ② 全量复核确认（fail/partial 自动生成风险，pass 记录已核对无风险）
+	confirmAllPending(svc, user, pid)
+
+	// ③ 层次B Web 探测内部批次
+	webFindings := []repositories.FindingRow{
+		{RuleID: "WEBVULN-INFO-LEAK", Category: "vulnerability", ItemCode: "3-4-1-001",
+			Verdict: "fail", SeverityHint: "medium",
+			SummaryText: "APP 网关 /actuator/env 接口未鉴权可访问，泄露数据库连接配置",
+			DetailText: "layerb_web_20261214.txt#L42", TargetJSON: `{"host":"app.yuzhoudai.com","port":443}`},
+		{RuleID: "WEBVULN-OPEN-API", Category: "vulnerability", ItemCode: "3-4-1-002",
+			Verdict: "partial", SeverityHint: "medium",
+			SummaryText: "短信回调接口缺少签名校验，可被伪造回调刷量",
+			DetailText: "layerb_web_20261214.txt#L88", TargetJSON: `{"host":"sms-gateway.thirdpay.cn","port":80}`},
+		{RuleID: "WEBVULN-HDR-SEC", Category: "config_baseline", ItemCode: "3-4-1-003",
+			Verdict: "pass", SeverityHint: "",
+			SummaryText: "APP 网关安全响应头（CSP/XFO/HSTS）配置完整", TargetJSON: `{"host":"app.yuzhoudai.com","port":443}`},
+	}
+	if _, err := svc.EvidenceImports.ImportInternal(user.ID, pid,
+		"层次B主动核查-Web探测_20261214", webFindings, "", ip); err != nil {
+		fatal("层次B内部批次: %v", err)
+	}
+	confirmAllPending(svc, user, pid)
+	fmt.Println("[E3] 层次B Web 探测批次 3 条 OK（已复核）")
+
+	// ④ 现场核查清单 ×2（生成 + 逐项判定）
+	for _, rs := range []struct {
+		file    string
+		verdict func(i int) (string, string)
+	}{
+		{"account_windows.json", func(i int) (string, string) {
+			switch h := hashMod(int64(i), 10); {
+			case h < 2:
+				return "不符合", "现场核对发现该账号口令永不过期/长期未使用未禁用"
+			case h < 3:
+				return "部分符合", "策略已配置但存在例外账号，未纳入例外审批"
+			default:
+				return "符合", ""
+			}
+		}},
+		{"baseline_config_windows.json", func(i int) (string, string) {
+			switch h := hashMod(int64(i+7), 10); {
+			case h < 2:
+				return "不符合", "基线项未生效，与制度要求不一致"
+			case h < 4:
+				return "部分符合", "部分服务器已生效，其余待整改"
+			default:
+				return "符合", ""
+			}
+		}},
+	} {
+		gen, err := svc.TechChecks.GenerateManualChecklist(user.ID, pid, rs.file, ip)
+		if err != nil {
+			fatal("生成清单 %s: %v", rs.file, err)
+		}
+		items, _ := gen["items"].([]map[string]any)
+		out := make([]map[string]any, 0, len(items))
+		for i, it := range items {
+			v, note := rs.verdict(i)
+			m := map[string]any{}
+			for k, val := range it {
+				m[k] = val
+			}
+			m["verdict"] = v
+			m["detail"] = note
+			out = append(out, m)
+		}
+		j, _ := json.Marshal(out)
+		rid, _ := gen["result_id"].(int64)
+		if _, err := svc.TechChecks.SaveManualChecklist(user.ID, rid, string(j), ip); err != nil {
+			fatal("保存清单 %s: %v", rs.file, err)
+		}
+		fmt.Printf("[E4] 现场核查清单 %s：%d 项已判定\n", rs.file, len(out))
+	}
+
+	// ⑤ 调度任务 ×2 + 立即执行
+	golden := filepath.Join("..", "..", "testdata", "golden")
+	jobs := []struct{ name, kind, target string }{
+		{"敏感数据周扫描-测试样例", "sensitive_scan", filepath.Join(golden, "sensitive_sample.csv")},
+		{"数据库账号周核查", "tech_check", filepath.Join(golden, "tc_mysql_accounts.csv")},
+	}
+	for _, j := range jobs {
+		if _, err := svc.Sched.Create(user.ID, pid, j.name, j.kind, j.target, 168, "", ip); err != nil {
+			fatal("调度任务 %s: %v", j.name, err)
+		}
+	}
+	runs, err := svc.Sched.RunDueJobs(user.ID, ip)
+	if err != nil {
+		fatal("调度执行: %v", err)
+	}
+	fmt.Printf("[E5] 调度任务 2 个 OK  立即执行 %d 个\n", len(runs))
+
+	// ⑥ 评估方案 Word + 通信矩阵 CSV
+	planPath, err := svc.Plan.GeneratePlan(user.ID, pid, outDir, ip)
+	if err != nil {
+		fatal("评估方案: %v", err)
+	}
+	mRows, err := svc.Matrix.ExportCommMatrix(user.ID, pid, filepath.Join(outDir, "通信矩阵_20261217.csv"), ip)
+	if err != nil {
+		fatal("通信矩阵: %v", err)
+	}
+	fmt.Println("[E6] 评估方案 Word:", planPath)
+	fmt.Println("[E6] 通信矩阵 CSV:", mRows, "行")
+
+	// ⑦ KEV 漏洞库导入（可选，环境变量提供文件）
+	if kev := os.Getenv("KEV_PATH"); kev != "" {
+		if _, err := os.Stat(kev); err == nil {
+			n, err := svc.NVD.ImportKEVFile(user.ID, kev, ip)
+			if err != nil {
+				fmt.Println("[E7] KEV 导入失败:", err)
+			} else {
+				fmt.Printf("[E7] KEV 漏洞库导入 OK %d 条\n", n)
+			}
+		}
+	}
+
+	// ⑧ 证据导入新生成的风险并入分析 + 快照
+	foldTechRisks(svc, user, pid)
+}
+
+// confirmAllPending 全量复核确认当前待复核 findings。
+func confirmAllPending(svc *services.Services, user *models.User, pid int64) {
+	pending, err := svc.EvidenceImports.ListFindings(pid, 0, "pending")
+	if err != nil {
+		fatal("待复核列表: %v", err)
+	}
+	n := 0
+	for _, f := range pending {
+		if _, err := svc.EvidenceImports.ReviewFinding(user.ID, f.ID, "confirmed", ip); err != nil {
+			fatal("复核确认 %d: %v", f.ID, err)
+		}
+		n++
+	}
+	fmt.Printf("[E2] 证据复核确认 %d 条 OK（fail/partial 自动生成风险）\n", n)
+}
+
+// bundle 组装证据交换包。
+func bundle(schema, product, version, generated, scope, confirmed string,
+	assets []models.EvidenceAsset, findings []models.EvidenceFinding) *models.EvidenceBundle {
+	return &models.EvidenceBundle{
+		SchemaVersion: schema,
+		Producer:      models.EvidenceProducer{Product: product, Version: version},
+		GeneratedAt:   generated,
+		Authorization: models.EvidenceAuthorization{ScopeRef: scope, ConfirmedBy: confirmed},
+		Assets:        assets,
+		Findings:      findings,
+	}
+}
+
+func target(host string, port int, db, table string) *models.EvidenceTarget {
+	return &models.EvidenceTarget{Host: host, Port: port, DB: db, Table: table}
+}
+
+func finding(findingID, category, ruleID, itemCode string, t *models.EvidenceTarget,
+	verdict, severity, summary string, occurrences int, samples []string, rawRef string) models.EvidenceFinding {
+	return models.EvidenceFinding{
+		FindingID: findingID, Category: category, RuleID: ruleID, ItemCode: itemCode,
+		Target: t, Verdict: verdict, SeverityHint: severity, EvidenceSummary: summary,
+		Occurrences: occurrences, Samples: samples, RawRef: rawRef,
+	}
+}
+
+func writeJSON(p string, v any) {
+	raw, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		fatal("marshal %s: %v", p, err)
+	}
+	if err := os.WriteFile(p, raw, 0o600); err != nil {
+		fatal("write %s: %v", p, err)
 	}
 }
 
