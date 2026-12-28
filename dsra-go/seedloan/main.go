@@ -33,6 +33,7 @@ func main() {
 	}
 	techOnly := os.Getenv("SEED_MODE") == "tech"
 	refineMode := os.Getenv("SEED_MODE") == "refine"
+	assetsMode := os.Getenv("SEED_MODE") == "assets"
 
 	db, err := core.MustOpen(filepath.Join("data", "dsra-go.db"))
 	if err != nil {
@@ -59,6 +60,8 @@ func main() {
 		foldTechRisks(svc, user, pid)
 	} else if refineMode {
 		refineAll(svc, user, pid)
+	} else if assetsMode {
+		fillAssetLedger(svc, user, pid)
 	}
 
 	// ⑬ 报告生成（xlsx 总表 + 主报告 docx/pdf + 技术核查/处置专项）
@@ -544,6 +547,123 @@ func foldTechRisks(svc *services.Services, user *models.User, pid int64) {
 		fatal("重算快照: %v", err)
 	}
 	fmt.Printf("[9b] 三源并入 %v，新增技术风险 %d 条已分析+快照\n", allRes, nNew)
+}
+
+// fillAssetLedger 数据资产调研七类台账灌装（结构化/非结构化/业务映射/赋值/场景/流向/措施）。
+func fillAssetLedger(svc *services.Services, user *models.User, pid int64) {
+	saveRow := func(kind string, row map[string]any) {
+		if _, err := svc.Assets.SaveRow(user.ID, pid, kind, row, ip); err != nil {
+			fatal("资产台账 %s: %v", kind, err)
+		}
+	}
+	// ① 结构化数据资产 ×10（field_description 含核心/重要标记 → DSPM 资产评分敏感度口径）
+	for _, s := range [][]string{
+		{"贷款核心系统", "loan_db", "cust_info", "customer_name", "客户姓名（核心数据）", "120万行", "陈志强"},
+		{"贷款核心系统", "loan_db", "cust_info", "id_card_no", "身份证号·核心数据（应用层SM4加密）", "120万行", "陈志强"},
+		{"贷款核心系统", "loan_db", "bank_card", "card_no", "绑定银行卡号·核心数据", "95万行", "陈志强"},
+		{"贷款核心系统", "loan_db", "apply", "loan_amount", "借款申请金额（重要数据）", "210万行", "林芳"},
+		{"贷款核心系统", "loan_db", "approve", "credit_score", "授信评分与审批结论·核心数据", "135万行", "林芳"},
+		{"贷款核心系统", "loan_db", "txn", "txn_amount", "放款/还款流水金额·核心数据", "180万行", "赵鹏"},
+		{"催收外呼管理系统", "collect_db", "case_pool", "contact_phone", "逾期客户联系电话·重要数据（坐席脱敏展示）", "12万行", "周敏"},
+		{"风控平台", "risk_engine", "rule_config", "rule_expression", "反欺诈规则表达式·核心数据", "480行", "林芳"},
+		{"征信同步服务", "rsync_db", "credit_report", "report_raw", "人行征信报告原文·核心数据（7天滚动）", "68万份", "周敏"},
+		{"APP后端服务", "app_api", "device_fp", "fingerprint_hash", "设备指纹哈希（重要数据）", "210万行", "林芳"},
+	} {
+		saveRow("structured", map[string]any{"app_system": s[0], "database_name": s[1],
+			"table_name": s[2], "field_name": s[3], "field_description": s[4],
+			"data_volume": s[5], "data_owner": s[6]})
+	}
+	// ② 非结构化数据资产 ×6
+	for _, u := range [][]string{
+		{"电子借款合同", "MinIO对象存储/contract/", "PDF", "135万份/2.1TB", "王浩"},
+		{"人脸核身照片", "MinIO对象存储/face/", "JPG", "210万张/860GB", "陈志强"},
+		{"征信授权书影像", "MinIO对象存储/auth/", "PDF", "68万份/560GB", "周敏"},
+		{"催收通话录音", "催收系统/recordings/", "WAV", "45万条/3.4TB", "周敏"},
+		{"数据安全制度文件", "办公OA/制度库/", "DOCX", "86份/1.2GB", "周敏"},
+		{"监管报送报表", "报表平台/export/", "XLSX", "月报36期/900MB", "王浩"},
+	} {
+		saveRow("unstructured", map[string]any{"file_name": u[0], "file_path": u[1],
+			"file_format": u[2], "file_volume": u[3], "file_owner": u[4]})
+	}
+	// ③ 业务映射 ×8
+	for _, b := range [][]string{
+		{"贷款业务", "个人信贷", "贷款申请", "客户身份信息", "loan_db.cust_info"},
+		{"贷款业务", "个人信贷", "实名核验", "人脸生物特征", "MinIO对象存储/face/"},
+		{"贷款业务", "个人信贷", "征信查询", "征信报告", "rsync_db.credit_report"},
+		{"贷款业务", "个人信贷", "放款还款", "银行卡信息", "loan_db.bank_card"},
+		{"贷款业务", "个人信贷", "贷后催收", "逾期客户名单", "collect_db.case_pool"},
+		{"贷款业务", "个人信贷", "反欺诈风控", "设备指纹/行为数据", "risk_engine.rule_config"},
+		{"经营管理", "运营支持", "营销触达", "客户标签画像", "tag_platform.profile"},
+		{"经营管理", "合规报送", "监管报送", "监管统计报表", "报表平台/export/"},
+	} {
+		saveRow("business_mapping", map[string]any{"business_category": b[0], "business_line": b[1],
+			"business_activity": b[2], "business_info_name": b[3], "structured_mapping": b[4]})
+	}
+	// ④ 数据资产赋值 ×8
+	for _, a := range [][]string{
+		{"客户身份信息库", "DA-001", "陈志强", "生产数据中心A", "C4", "核心"},
+		{"征信报告库", "DA-002", "周敏", "生产数据中心A", "C3", "核心"},
+		{"交易流水库", "DA-003", "赵鹏", "生产数据中心A", "C3", "核心"},
+		{"催收工单库", "DA-004", "周敏", "生产数据中心B", "C2", "重要"},
+		{"合同影像库", "DA-005", "王浩", "生产数据中心B", "C2", "重要"},
+		{"风控规则库", "DA-006", "林芳", "生产数据中心A", "C3", "核心"},
+		{"标签画像库", "DA-007", "赵鹏", "分析环境", "C2", "重要"},
+		{"日志审计库", "DA-008", "林芳", "日志平台", "C2", "一般"},
+	} {
+		saveRow("assignment", map[string]any{"data_name": a[0], "data_code": a[1],
+			"data_owner": a[2], "location": a[3], "security_level": a[4], "importance_level": a[5]})
+	}
+	// ⑤ 数据处理场景 ×8
+	for _, c := range [][]string{
+		{"CJ-001", "贷款申请", "借款申请人", "生产环境（APP）", "收集+传输身份要素"},
+		{"CJ-002", "实名核身", "借款申请人", "生产环境（APP+人脸SDK）", "收集人脸照片"},
+		{"CJ-003", "授信审批", "风控经理", "生产环境（核心系统）", "使用征信数据决策"},
+		{"CJ-004", "放款支付", "支付运营", "生产环境（支付通道）", "传输银行卡信息"},
+		{"CJ-005", "贷后催收", "催收坐席/外包机构", "生产环境（催收系统）", "提供逾期名单"},
+		{"CJ-006", "营销触达", "运营人员", "分析环境（标签平台）", "加工画像标签"},
+		{"CJ-007", "监管报送", "合规专员", "办公环境（报送系统）", "提供监管数据"},
+		{"CJ-008", "到期销毁", "运维人员", "生产+灾备环境", "删除超期数据"},
+	} {
+		saveRow("processing_scene", map[string]any{"scene_code": c[0], "business_activity": c[1],
+			"subject": c[2], "environment": c[3], "data_processing_activity": c[4]})
+	}
+	// ⑥ 数据流向 ×8
+	for _, f := range [][]string{
+		{"移动端APP", "APP后端网关", "结构化（JSON）", "HTTPS/TLS1.3", "实时API"},
+		{"APP后端", "贷款核心库", "结构化", "内网专线/加密中间件", "实时API"},
+		{"贷款核心", "人行征信系统", "结构化（报文）", "征信专线前置机", "定时批量"},
+		{"贷款核心", "第三方支付通道", "结构化（报文）", "HTTPS/签名加密", "实时API"},
+		{"贷款核心", "短信通道服务商", "结构化（手机号）", "HTTP（待整改）", "实时API"},
+		{"催收系统", "催收外包机构", "结构化（名单文件）", "SFTP加密", "每日批量"},
+		{"贷款核心", "标签画像平台", "结构化（脱敏字段）", "内网API", "T+1同步"},
+		{"核心库", "同城灾备机房", "结构化（备份集）", "加密专线", "每日备份"},
+	} {
+		saveRow("flow", map[string]any{"data_source": f[0], "data_destination": f[1],
+			"data_structure": f[2], "exchange_protocol": f[3], "exchange_type": f[4]})
+	}
+	// ⑦ 资产安全措施 ×8
+	for _, m := range [][]string{
+		{"核心库敏感字段SM4加密", "ZC-001", "技术", "有效", "已落实"},
+		{"征信归档表列级加密", "ZC-002", "技术", "无效", "未落实（整改项）"},
+		{"外包名单SFTP加密下发", "ZC-003", "技术", "部分有效", "整改中"},
+		{"坐席手机号动态脱敏", "ZC-004", "技术", "有效", "已落实"},
+		{"备份加密与异地存储", "ZC-005", "技术", "有效", "已落实"},
+		{"数据库SQL审计", "ZC-006", "技术", "有效", "已落实"},
+		{"外包机构季度安全审计", "ZC-007", "管理", "部分有效", "整改中"},
+		{"短信通道HTTPS改造", "ZC-008", "技术", "无效", "整改中"},
+	} {
+		saveRow("security_measures", map[string]any{"measure_name": m[0], "measure_code": m[1],
+			"measure_type": m[2], "measure_effectiveness": m[3], "rectification_status": m[4]})
+	}
+	// 资产级风险聚合评分（DSPM 口径，写审计）
+	scores, err := svc.AssetScore.GetAssetRiskScores(user.ID, pid, ip)
+	if err != nil {
+		fatal("资产评分: %v", err)
+	}
+	fmt.Printf("[4b] 数据资产台账 56 行 OK（结构化10/非结构化6/映射8/赋值8/场景8/流向8/措施8）\n")
+	for _, s := range scores {
+		fmt.Printf("     资产评分 %-16s score=%d level=%s\n", s.AppSystem, s.Score, s.Level)
+	}
 }
 
 // refineAll 重新精调全部风险等级（危害×可能性 + 标准矩阵），并重算快照。
