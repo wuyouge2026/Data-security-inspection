@@ -257,29 +257,41 @@ func ReadEncryptedFile(path string, key []byte) ([]byte, error) {
 	return OpenFilePayload(data, key)
 }
 
-// ReadEncryptedFileCompat 双密钥兼容读取：先试当前随机密钥，失败且为历史默认口令
-// 负载时回退默认派生密钥（Python 版/旧 Go 版文件），明文原样返回。
+// ReadEncryptedFileCompat 多格式兼容读取：ENC2（当前密钥 GCM 认证）→
+// ENC1（当前密钥 CBC）→ 历史（默认口令派生），明文原样返回。
+// 新写入一律 ENC2（认证加密，篡改即失败）；ENC1 仅作历史兼容读取。
 func ReadEncryptedFileCompat(path string, currentKey []byte) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	if !strings.HasPrefix(string(data), Magic) {
-		return data, nil // 历史明文兼容
+	return ReadEncryptedBytesCompat(data, currentKey)
+}
+
+// ReadEncryptedBytesCompat 与 ReadEncryptedFileCompat 同语义，接受内存负载。
+// 按魔术头精确分派：ENC2 失败不再回退为"明文"（曾致篡改后密文被当明文返回）。
+func ReadEncryptedBytesCompat(data, currentKey []byte) ([]byte, error) {
+	switch {
+	case bytes.HasPrefix(data, []byte(Magic2)):
+		// ENC2 认证加密：仅当前随机密钥可解，篡改/损坏在解密阶段即失败
+		return OpenFilePayloadV2(data, currentKey)
+	case bytes.HasPrefix(data, []byte(Magic)):
+		// ENC1 历史：先当前密钥，再历史默认口令（Python/旧 Go）
+		if plain, err := OpenFilePayload(data, currentKey); err == nil {
+			return plain, nil
+		}
+		if IsLegacyPayload(data, currentKey) {
+			return OpenFilePayload(data, DeriveDefaultKey())
+		}
+		return OpenFilePayload(data, currentKey)
+	default:
+		return data, nil // 无魔术头：历史明文兼容
 	}
-	if plain, err := OpenFilePayload(data, currentKey); err == nil {
-		return plain, nil
-	}
-	if IsLegacyPayload(data, currentKey) {
-		return OpenFilePayload(data, DeriveDefaultKey())
-	}
-	// 两种密钥均失败：返回当前密钥的错误（更贴近现状）
-	return OpenFilePayload(data, currentKey)
 }
 
 // WriteEncryptedFile 以 DSRA-ENC1 格式写文件。
 func WriteEncryptedFile(path string, plain, key []byte) error {
-	payload, err := SealFilePayload(plain, key)
+	payload, err := SealFilePayloadV2(plain, key)
 	if err != nil {
 		return err
 	}
@@ -298,4 +310,56 @@ func HashPassword(password string) (string, error) {
 // VerifyPassword 校验口令（兼容 Python 版任意 cost 的既有哈希）。
 func VerifyPassword(password, hashed string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(hashed), []byte(password)) == nil
+}
+
+// ---------------------------------------------------------------------------
+// DSRA-ENC2（AES-256-GCM 认证加密）：修复 P2——ENC1（CBC 无 MAC）密文可被
+// 位翻转篡改而无密码学检出。ENC2 为新写入格式（nonce 12B + GCM 密文含认证
+// 标签）；读取链路兼容 ENC2/ENC1/明文（ReadEncryptedFileCompat 分派）。
+// ---------------------------------------------------------------------------
+
+const Magic2 = "DSRA-ENC2:"
+
+// SealFilePayloadV2 生成 DSRA-ENC2 负载：魔术头 + 12 字节 nonce + GCM 密文（含认证标签）。
+func SealFilePayloadV2(plain, key []byte) ([]byte, error) {
+	if len(key) != 32 {
+		return nil, fmt.Errorf("aes-256 key must be 32 bytes, got %d", len(key))
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	final := make([]byte, 0, len(Magic2)+gcm.NonceSize()+len(plain)+gcm.Overhead())
+	final = append(final, Magic2...)
+	final = append(final, nonce...)
+	final = gcm.Seal(final, nonce, plain, nil)
+	return final, nil
+}
+
+// OpenFilePayloadV2 解密 DSRA-ENC2 负载（GCM 认证：篡改即失败）。
+func OpenFilePayloadV2(payload, key []byte) ([]byte, error) {
+	if !strings.HasPrefix(string(payload), Magic2) {
+		return nil, errors.New("payload is not DSRA-ENC2")
+	}
+	body := payload[len(Magic2):]
+	if len(body) < 12 {
+		return nil, errors.New("ENC2 payload too short")
+	}
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return nil, err
+	}
+	return gcm.Open(nil, body[:gcm.NonceSize()], body[gcm.NonceSize():], nil)
 }

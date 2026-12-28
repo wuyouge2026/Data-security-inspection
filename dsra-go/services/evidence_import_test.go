@@ -82,10 +82,10 @@ func TestEvidenceImportF1(t *testing.T) {
 	if res.Findings != 5 || res.Assets != 2 || res.Skipped != 1 {
 		t.Errorf("import result = %+v, want findings=5 assets=2 skipped=1", res)
 	}
-	// 加密留存（DSRA-ENC1 魔术头）
+	// 加密留存（DSRA-ENC2 认证加密魔术头；新写入一律 v2，篡改即解密失败）
 	raw, err := os.ReadFile(res.RawFile)
-	if err != nil || !strings.HasPrefix(string(raw), "DSRA-ENC1:") {
-		t.Errorf("raw bundle not DSRA-ENC1 encrypted: %v", err)
+	if err != nil || !strings.HasPrefix(string(raw), "DSRA-ENC2:") {
+		t.Errorf("raw bundle not DSRA-ENC2 encrypted: %v", err)
 	}
 
 	// ---- 草稿列表（5 条 pending）----

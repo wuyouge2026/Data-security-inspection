@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"fmt"
+	"sync"
 	"unicode"
 
 	"dsra-go/models"
@@ -14,7 +15,10 @@ import (
 // ---------------------------------------------------------------------------
 
 // AuditService 操作日志服务。
-type AuditService struct{ repo *repositories.AuditRepo }
+type AuditService struct {
+	repo   *repositories.AuditRepo
+	logMu  sync.Mutex // 序列化审计写入（修复 P2：并发写致 prev_hash 断裂误报）
+}
 
 // Log 记录一条操作日志。
 // userID<=0（未登录/系统事件，如登录失败、登出）解析到专用系统审计账户：
@@ -30,6 +34,10 @@ func (a *AuditService) Log(userID int64, opType, module, content, result, ip str
 			userID = sid
 		}
 	}
+	// 序列化哈希链写入：并发写会让两条日志读到同一 prev_hash，
+	// 导致 VerifyChain 误报"断裂"（审计证据不可用）。
+	a.logMu.Lock()
+	defer a.logMu.Unlock()
 	_ = a.repo.LogOperation(userID, opType, module, content, result, ip)
 }
 
