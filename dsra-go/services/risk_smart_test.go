@@ -38,6 +38,30 @@ func TestAdviseRule(t *testing.T) {
 	}
 }
 
+// TestAdviseRuleScoresStatementOnly 新版分层描述：评分只看缺陷陈述，影响文案中的
+// “大规模数据泄露/核心数据/泄露”等高分词不得抬升定级（h4-h5）。
+func TestAdviseRuleScoresStatementOnly(t *testing.T) {
+	longDesc := "数据安全管理制度缺失或不完善，数据处理活动缺乏统一的制度约束、职责划分和操作依据，" +
+		"各层面存在如下风险：对个人而言，个人信息与隐私等合法权益易受到侵害；对企业而言，数据泄露、篡改、滥用等安全事件易发多发；" +
+		"对社会而言，易诱发大规模数据泄露与黑灰产交易；对国家而言，重要数据和核心数据缺乏制度性保护，可能危害国家安全与社会公共利益。"
+	cases := []struct {
+		desc    string
+		wantHaz int
+		wantLik int
+	}{
+		{longDesc, 3, 3},    // 陈述段：制度→3；缺失→3；影响段中的核心数据(5)/泄露(4)不计入
+		{"人员保密约束缺失导致数据泄露，保密约束、培训考核与离岗管理失控，各层面存在如下风险：对个人而言，个人信息被内部人员窥探；对企业而言，内部泄密成主要风险源；对社会而言，信任受损；对国家而言，重要数据可能外泄。", 4, 3}, // 陈述段本身含泄露→4（合理，非影响段污染）
+		{"个人信息处理规则不清晰准确，告知不真实不完整，各层面存在如下风险：对个人而言，个人在不知情下失去控制；对企业而言，程序违规面临处罚；对社会而言，信息不对称加剧；对国家而言，法律实施透明度受损。", 3, 2}, // 默认3；不完善→2
+	}
+	for _, c := range cases {
+		adv := adviseRule(c.desc, "测试类别")
+		if adv.Hazard != c.wantHaz || adv.Likelihood != c.wantLik {
+			t.Errorf("adviseRule long-desc = h%d/l%d (want h%d/l%d) reason=%s",
+				adv.Hazard, adv.Likelihood, c.wantHaz, c.wantLik, adv.Reason)
+		}
+	}
+}
+
 func TestAnalyzeBatchSmartFlow(t *testing.T) {
 	t.Setenv("DSRA_NLP_SKIP_REAL", "1") // 强制规则模式（sidecar 不启动）
 	svc := newBundleTestServices(t)

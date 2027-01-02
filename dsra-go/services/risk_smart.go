@@ -57,9 +57,23 @@ var likelihoodKeywordRules = []struct {
 	{[]string{"部分", "不完全", "不完善", "未定期", "不足", "未有效", "不清楚", "欠缺"}, 2},
 }
 
+// statementPart 截取风险描述的缺陷陈述部分。新版题库描述为
+// “缺陷陈述，根因，各层面存在如下风险：对个人/企业/社会/国家…”四层结构，
+// 影响文案含“泄露/核心数据”等高分词，若参与词表评分会把全部风险抬到 h4-h5，
+// 因此评分仅作用于陈述部分；旧版短描述无标记则全文参与（行为不变）。
+func statementPart(desc string) string {
+	if i := strings.Index(desc, "各层面存在如下风险"); i > 0 {
+		return desc[:i]
+	}
+	if i := strings.Index(desc, "各层面"); i > 0 {
+		return desc[:i]
+	}
+	return desc
+}
+
 // adviseRule 规则层评定（无 NLP 环境的降级路径，也作为 NLP 失败兜底）。
 func adviseRule(desc, category string) RiskAdvice {
-	text := desc + " " + category
+	text := statementPart(desc) + " " + category
 	hazard := 3 // 管理类缺项默认较高
 	for _, rule := range hazardKeywordRules {
 		for _, kw := range rule.Keywords {
