@@ -50,6 +50,10 @@ func (s *EnumerationService) EnumerateAndDraft(userID, projectID int64, req Enum
 	if req.Component == "" || req.Host == "" {
 		return nil, fmt.Errorf("component/host 为必填项")
 	}
+	// AUD-P1-08：组件名白名单前置校验（RunComponent 内亦有同口径防御）。
+	if !validComponentName(req.Component) {
+		return nil, fmt.Errorf("组件名非法：%q", req.Component)
+	}
 	raw, err := s.components.RunComponent(req.Component, req, 60*time.Second)
 	if err != nil {
 		return nil, fmt.Errorf("枚举组件执行失败: %w", err)

@@ -12,6 +12,32 @@ import (
 	"dsra-go/models"
 )
 
+// AUD-P1-06：数据密钥损坏时必须拒绝加密写（不得静默降级公开默认密钥）。
+func TestAddEvidenceFailsClosedWhenKeyCorrupt(t *testing.T) {
+	svc := newBundleTestServices(t)
+	tmp := t.TempDir()
+	if err := svc.Bootstrap(tmp); err != nil {
+		t.Fatal(err)
+	}
+	admin := loginAdmin(t, svc)
+	pid := mustCreateProject(t, svc, admin.ID, "密钥fail-closed")
+	keyPath := filepath.Join(tmp, "evidence", ".evidence_key")
+	if err := os.MkdirAll(filepath.Dir(keyPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, []byte("corrupted-key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(tmp, "ev-src.txt")
+	if err := os.WriteFile(src, []byte("sensitive-material"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.Evidence.AddEvidence(admin.ID, pid, 0, src, "")
+	if err == nil || !strings.Contains(err.Error(), "密钥") {
+		t.Fatalf("密钥损坏时 AddEvidence 必须拒绝且错误指向密钥问题（不得静默降级默认密钥）: %v", err)
+	}
+}
+
 func TestEvidenceIntegrityHash(t *testing.T) {
 	svc := newBundleTestServices(t)
 	if err := svc.Bootstrap(t.TempDir()); err != nil {

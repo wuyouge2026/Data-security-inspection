@@ -381,8 +381,20 @@ func VerifyRulePackage(zipPath, explicitKeyPath, trustAnchorPath string) RuleVer
 		}
 		result.PublicKey = explicitKeyPath
 	} else if nameSet["public.pem"] {
+		// AUD-P1-07：包内自带公钥不得架空信任锚——必须与锚一致，否则拒绝。
 		pubBytes, _ = readZip("public.pem")
-		result.PublicKey = "包内 public.pem"
+		if trustAnchorPath != "" && fileExists(trustAnchorPath) {
+			anchor, rerr := os.ReadFile(trustAnchorPath)
+			if rerr != nil {
+				return fail(fmt.Sprintf("读取信任锚失败: %v", rerr))
+			}
+			if !bytes.Equal(bytes.TrimSpace(pubBytes), bytes.TrimSpace(anchor)) {
+				return fail("包内公钥与信任锚不一致：拒绝验证（疑似规则包投毒）")
+			}
+			result.PublicKey = "信任锚（与包内公钥一致）"
+		} else {
+			return fail("包内自带公钥且无信任锚可比对：拒绝验证")
+		}
 	} else if trustAnchorPath != "" && fileExists(trustAnchorPath) {
 		pubBytes, err = os.ReadFile(trustAnchorPath)
 		if err != nil {

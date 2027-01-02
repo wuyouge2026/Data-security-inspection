@@ -97,8 +97,23 @@ func (s *ComponentService) ListComponents() ([]ComponentStatus, error) {
 	return out, nil
 }
 
+// validComponentName 组件名必须是单级目录名（AUD-P1-08：组件名来自前端，
+// 回退分支会以它拼 manifest 与二进制路径——不做白名单即构成路径穿越执行任意二进制）。
+func validComponentName(name string) bool {
+	if name == "" || len(name) > 64 || strings.TrimSpace(name) != name {
+		return false
+	}
+	if strings.ContainsAny(name, `/\.`) || filepath.Base(name) != name {
+		return false
+	}
+	return true
+}
+
 // RunComponent 调用组件（stdio-JSON 协议；超时保护）。
 func (s *ComponentService) RunComponent(name string, request any, timeout time.Duration) ([]byte, error) {
+	if !validComponentName(name) {
+		return nil, fmt.Errorf("组件名非法：%q", name)
+	}
 	statusList, err := s.ListComponents()
 	if err != nil {
 		return nil, err

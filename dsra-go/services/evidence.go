@@ -36,20 +36,26 @@ func (s *EvidenceService) evidenceDir() string {
 	return filepath.Join(root, "evidence")
 }
 
-// dataKey 当前随机数据密钥（懒加载；失败时回退默认派生密钥保证主流程不断）。
-func (s *EvidenceService) dataKey() []byte {
+// dataKey 当前随机数据密钥（懒加载）。
+// AUD-P1-06：密钥不可用时 fail-closed——拒绝加密/解密操作并写审计，
+// 不得静默降级到公开硬编码默认密钥（架空加密承诺）。
+func (s *EvidenceService) dataKey() ([]byte, error) {
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
 	if s.key != nil {
-		return s.key
+		return s.key, nil
 	}
 	dir := s.evidenceDir()
 	k, err := crypto.LoadOrCreateDataKey(filepath.Join(dir, ".evidence_key"))
 	if err != nil {
-		return crypto.DeriveDefaultKey() // 降级：密钥文件不可写（极少见）
+		if s.audit != nil {
+			s.audit.Log(0, "证据加密", "证据材料",
+				"数据密钥不可用，已拒绝加密操作（请从备份恢复 .evidence_key）: "+err.Error(), "失败", "")
+		}
+		return nil, fmt.Errorf("证据数据密钥不可用（请从备份恢复 data/evidence/.evidence_key）：%w", err)
 	}
 	s.key = k
-	return k
+	return k, nil
 }
 
 // AddEvidence 将源文件加密后登记为访谈结果佐证材料（写审计）。
@@ -69,7 +75,11 @@ func (s *EvidenceService) AddEvidence(userID int64, projectID, resultID int64,
 	// 落盘文件名：随机前缀 + 原始文件名（避免目录遍历与覆盖）
 	base := filepath.Base(srcPath)
 	dst := filepath.Join(dir, fmt.Sprintf("ev%d_%d_%s", projectID, timeNowUnix(), sanitizeName(base)))
-	if err := crypto.WriteEncryptedFile(dst, raw, s.dataKey()); err != nil {
+	k, err := s.dataKey()
+	if err != nil {
+		return nil, err
+	}
+	if err := crypto.WriteEncryptedFile(dst, raw, k); err != nil {
 		return nil, fmt.Errorf("证据加密落盘失败: %w", err)
 	}
 	// 修复 P2：记录密文 SHA-256（0013），读取时校验——无认证 AES-CBC 下
@@ -113,7 +123,11 @@ func (s *EvidenceService) ReadDecrypted(m *models.EvidenceMaterial) ([]byte, err
 			return nil, fmt.Errorf("证据文件完整性校验失败（可能被篡改或损坏）：%s", m.FileName)
 		}
 	}
-	return crypto.ReadEncryptedFileCompat(m.FilePath, s.dataKey())
+	k, err := s.dataKey()
+	if err != nil {
+		return nil, err
+	}
+	return crypto.ReadEncryptedFileCompat(m.FilePath, k)
 }
 
 // fileSHA256 计算文件 SHA-256（十六进制小写）。

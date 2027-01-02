@@ -113,7 +113,11 @@ func (s *EvidenceImportService) ImportFile(userID, projectID int64, jsonPath, ip
 		return nil, err
 	}
 	rawPath := filepath.Join(evDir, "bundle.json.enc")
-	if err := crypto.WriteEncryptedFile(rawPath, raw, s.dataKey()); err != nil {
+	k, err := s.dataKey()
+	if err != nil {
+		return nil, err
+	}
+	if err := crypto.WriteEncryptedFile(rawPath, raw, k); err != nil {
 		return nil, fmt.Errorf("证据加密留存失败: %w", err)
 	}
 	_ = s.repo.SetImportRawPath(importID, rawPath)
@@ -174,11 +178,12 @@ func (s *EvidenceImportService) evidenceImportDir() string {
 }
 
 // dataKey 随机数据密钥（与 EvidenceService 同一密钥文件，懒加载共享）。
-func (s *EvidenceImportService) dataKey() []byte {
+// AUD-P1-06：密钥不可用时 fail-closed，不得降级公开默认密钥。
+func (s *EvidenceImportService) dataKey() ([]byte, error) {
 	s.keyMu.Lock()
 	defer s.keyMu.Unlock()
 	if s.key != nil {
-		return s.key
+		return s.key, nil
 	}
 	root := s.dbPath
 	if root == "" {
@@ -186,10 +191,14 @@ func (s *EvidenceImportService) dataKey() []byte {
 	}
 	k, err := crypto.LoadOrCreateDataKey(filepath.Join(filepath.Dir(root), "evidence", ".evidence_key"))
 	if err != nil {
-		return crypto.DeriveDefaultKey() // 降级
+		if s.audit != nil {
+			s.audit.Log(0, "证据加密", "证据导入",
+				"数据密钥不可用，已拒绝加密操作（请从备份恢复 .evidence_key）: "+err.Error(), "失败", "")
+		}
+		return nil, fmt.Errorf("证据数据密钥不可用（请从备份恢复 .evidence_key）：%w", err)
 	}
 	s.key = k
-	return k
+	return k, nil
 }
 
 // ImportInternal 内部扫描结果持久化（层次 B/Web 探测复用 F1 复核链路；写审计）。

@@ -86,28 +86,19 @@ func LoadOrCreateDataKey(keyPath string) ([]byte, error) {
 	if keyPath == "" {
 		keyPath = filepath.Join("data", "evidence", ".evidence_key")
 	}
-	if k, err := os.ReadFile(keyPath); err == nil {
-		if len(k) == dataKeyFileLen {
-			return k, nil
-		}
-		// 密钥文件存在但长度不对：损坏（半写/截断/外部改动）。保留现场并拒绝服务。
-		backup := keyPath + fmt.Sprintf(".corrupt-%d", time.Now().Unix())
-		if cpErr := os.WriteFile(backup, k, 0o600); cpErr != nil {
-			return nil, fmt.Errorf("证据密钥损坏（长度 %d，应为 %d），且备份副本保存失败: %w",
-				len(k), dataKeyFileLen, cpErr)
-		}
-		return nil, fmt.Errorf(
-			"证据密钥损坏（长度 %d，应为 %d），已保留至 %s；拒绝自动重新生成以免历史证据永久不可解密，"+
-				"请从备份恢复密钥或确认丢弃后手动删除该文件",
-			len(k), dataKeyFileLen, backup)
-	} else if !os.IsNotExist(err) {
-		// 存在但读不了（权限/IO）：同样禁止覆盖重生成
-		return nil, fmt.Errorf("证据密钥文件存在但不可读（拒绝覆盖重生成）: %w", err)
+	// 快路径：已存在且长度合法直接返回；短读（并发首用半写窗口）或读失败
+	//（Windows 共享冲突瞬态）经重试吸收——重试期内 O_EXCL 创建方完成写入。
+	if raw, err := os.ReadFile(keyPath); err == nil && len(raw) == dataKeyFileLen {
+		return raw, nil
 	}
-	// 密钥确实不存在：首次创建（修复 P2 并发首用竞态）
-	// 以 O_CREATE|O_EXCL 独占创建：并发首用时只有一方成功写入，另一方回读
-	// 获胜方的密钥——此前双方各自生成随机密钥互相覆盖，输方用它自己的密钥
-	// 加密落盘而磁盘上是另一把密钥，该证据文件永久无法解密。
+	if k, err := readValidDataKeyRetry(keyPath); err == nil {
+		return k, nil
+	} else if !os.IsNotExist(err) {
+		// AUD-P1-13 相关：重试窗口结束仍无效 → 按损坏处置（保留现场 fail-closed）
+		return nil, err
+	}
+	// 密钥不存在：O_EXCL 独占创建——并发首用只有一方成功创建，其余方经重试
+	// 回读获胜方的完整密钥（各自生成会互相覆盖，证据永久不可解密）。
 	k, err := GenerateDataKey()
 	if err != nil {
 		return nil, err
@@ -118,7 +109,10 @@ func LoadOrCreateDataKey(keyPath string) ([]byte, error) {
 	f, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		if os.IsExist(err) {
-			return readValidDataKey(keyPath) // 并发对手已创建：回读其密钥
+			if kk, rerr := readValidDataKeyRetry(keyPath); rerr == nil {
+				return kk, nil
+			}
+			return nil, fmt.Errorf("并发创建证据密钥冲突且读取失败: %w", err)
 		}
 		return nil, fmt.Errorf("创建证据加密密钥失败: %w", err)
 	}
@@ -129,8 +123,8 @@ func LoadOrCreateDataKey(keyPath string) ([]byte, error) {
 	if cerr := f.Close(); cerr != nil {
 		return nil, fmt.Errorf("关闭证据加密密钥文件失败: %w", cerr)
 	}
-	// 写后回读校验（防半写）：长度不符即 fail-closed，交给上方损坏分支处置
-	return readValidDataKey(keyPath)
+	// 写后回读校验（防半写）
+	return readValidDataKeyRetry(keyPath)
 }
 
 // readValidDataKey 读取并校验密钥文件长度。
@@ -145,6 +139,51 @@ func readValidDataKey(keyPath string) ([]byte, error) {
 	return k, nil
 }
 
+// corruptErr 密钥长度不符：保留现场并返回 fail-closed 错误。
+func corruptErr(keyPath string, raw []byte) error {
+	backup := keyPath + fmt.Sprintf(".corrupt-%d", time.Now().UnixNano())
+	if cpErr := os.WriteFile(backup, raw, 0o600); cpErr != nil {
+		return fmt.Errorf("证据密钥损坏（长度 %d，应为 %d），且备份副本保存失败: %w",
+			len(raw), dataKeyFileLen, cpErr)
+	}
+	return fmt.Errorf(
+		"证据密钥损坏（长度 %d，应为 %d），已保留至 %s；拒绝自动重新生成以免历史证据永久不可解密，"+
+			"请从备份恢复密钥或确认丢弃后手动删除该文件",
+		len(raw), dataKeyFileLen, backup)
+}
+
+// readValidDataKeyRetry 重试吸收并发半写窗口与 Windows 共享冲突瞬态：
+// - 读到合法长度 → 返回密钥
+// - IsNotExist → 原样返回（调用方据此走创建分支）
+// - 重试窗口结束仍长度不符 → 按损坏处置（保留现场 fail-closed）
+// - 其他读错误持续 → 返回最后错误
+func readValidDataKeyRetry(keyPath string) ([]byte, error) {
+	var lastRaw []byte
+	var lastErr error
+	for i := 0; i < 50; i++ {
+		raw, err := os.ReadFile(keyPath)
+		if err == nil && len(raw) == dataKeyFileLen {
+			return raw, nil
+		}
+		if err == nil {
+			lastRaw = raw // 半写窗口：创建方正在写入，稍后重读
+			lastErr = fmt.Errorf("证据密钥长度异常（%d，应为 %d）", len(raw), dataKeyFileLen)
+		} else {
+			lastErr = err
+			if os.IsNotExist(err) {
+				return nil, os.ErrNotExist
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if len(lastRaw) > 0 {
+		return nil, corruptErr(keyPath, lastRaw)
+	}
+	return nil, lastErr
+}
+
+// readValidDataKeyRetry Windows 共享冲突瞬态重试（并发 rename/读窗口）。
+// IsNotExist 原样返回（调用方据此走创建分支）；确定性损坏走 fail-closed。
 // IsLegacyPayload 判断负载是否为历史默认口令加密（魔术头 + 可被默认密钥解出 PKCS#7）。
 // 判定失败不视为错误——交给调用方按当前密钥重试。
 func IsLegacyPayload(payload, currentKey []byte) bool {

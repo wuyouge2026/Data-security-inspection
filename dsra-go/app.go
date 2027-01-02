@@ -99,6 +99,11 @@ func (a *App) requireAdmin() error {
 	if a.currentUser == nil {
 		return fmt.Errorf("未登录")
 	}
+	// AUD-P2-13：强制改密口径与 requireOperational 对齐（管理员待改密态同样
+	// 不得执行管理操作），消除角色门禁绕过业务封锁的缝隙。
+	if a.currentUser.MustChangePassword {
+		return svcMustChangeErr()
+	}
 	if a.currentUser.Role != "admin" {
 		return fmt.Errorf("权限不足：该操作仅管理员可用")
 	}
@@ -200,6 +205,11 @@ func (a *App) ExportEvidencePackage(projectID int64, sources []crypto.EVISource,
 	outPath, password string, meta map[string]any) (string, error) {
 	if err := a.requireOperational(); err != nil {
 		return "", err
+	}
+	// AUD-P2-06：外发产物口令是唯一防线（EVI1 为 PBKDF2 口令派生，可离线爆破），
+	// 服务端强制复杂度，杜绝 "1" 类弱口令直接打包。
+	if err := services.ValidatePasswordComplexity(password); err != nil {
+		return "", fmt.Errorf("取证包口令强度不足（交付物将承受离线爆破）：%w", err)
 	}
 	abs, err := crypto.BuildEVI(sources, outPath, password, meta)
 	if err != nil {
@@ -1055,7 +1065,8 @@ func (a *App) RunDepthEngine(projectID int64, engineID, filePath, ip string) (ma
 
 // ImportKEVFile 导入 CISA KEV 离线 JSON（在野利用标注）。
 func (a *App) ImportKEVFile(path, ip string) (int, error) {
-	if err := a.requireOperational(); err != nil {
+	// AUD-P2-13：与 ImportNVDFile/ImportCNVDFile 口径一致（管理员）。
+	if err := a.requireAdmin(); err != nil {
 		return 0, err
 	}
 	return a.svc.NVD.ImportKEVFile(a.currentUserID(), path, ip)
@@ -1082,6 +1093,13 @@ func (a *App) ExportDeliveryBundle(projectID int64, sources []services.BundleSou
 	outDir, password, ip string) (*services.BundleReport, error) {
 	if err := a.requireAdmin(); err != nil {
 		return nil, err
+	}
+	// AUD-P2-06：选择了加密（口令非空）时服务端强制复杂度——ZipCrypto 为弱算法，
+	// 弱口令等同无保护；空口令为明文模式（Encrypted=false 显式告知）不受此限。
+	if password != "" {
+		if err := services.ValidatePasswordComplexity(password); err != nil {
+			return nil, fmt.Errorf("交付包口令强度不足：%w", err)
+		}
 	}
 	return a.svc.Bundle.ExportBundle(a.currentUserID(), projectID, sources, outDir, password, ip)
 }
@@ -1279,7 +1297,8 @@ func (a *App) AnalyzeRisk(riskID int64, hazard, likelihood int, ip string) (*Ana
 
 // AnalyzeRisksBatch 批量评定（用户需求项：选大类 → 该大类每条风险同时评定）。
 func (a *App) AnalyzeRisksBatch(riskIDs []int64, hazard, likelihood int, ip string) ([]*AnalyzeOutcome, error) {
-	if err := a.requireSvc(); err != nil {
+	// AUD-P2-13：批量评定为写入型操作，与 AnalyzeRisk/AnalyzeRisksSmart 门禁对齐。
+	if err := a.requireOperational(); err != nil {
 		return nil, err
 	}
 	return a.svc.Risks.AnalyzeBatch(a.currentUserID(), riskIDs, hazard, likelihood, ip)
@@ -1454,7 +1473,8 @@ func (a *App) GetDisposal(riskID int64) (*models.RiskDisposal, error) {
 
 // RunTechCheck 技术核查（导入取证文件，adminOnly 页面）。
 func (a *App) RunTechCheck(projectID int64, filePath, ip string) (*models.TechCheckResult, error) {
-	if err := a.requireOperational(); err != nil {
+	// AUD-P2-13：技术核查与复核结论决定评估结论，收紧为管理员（前端 adminOnly 的后端落点）。
+	if err := a.requireAdmin(); err != nil {
 		return nil, err
 	}
 	return a.svc.TechChecks.RunFile(a.currentUserID(), projectID, filePath, ip)
@@ -1468,7 +1488,8 @@ func (a *App) ListTechChecks(projectID int64) ([]models.TechCheckResult, error) 
 }
 
 func (a *App) ReviewTechCheck(id int64, status, ip string) error {
-	if err := a.requireOperational(); err != nil {
+	// AUD-P2-13：同 RunTechCheck——复核确认收紧为管理员。
+	if err := a.requireAdmin(); err != nil {
 		return err
 	}
 	return a.svc.TechChecks.Review(a.currentUserID(), id, status, ip)

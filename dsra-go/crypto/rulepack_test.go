@@ -148,12 +148,55 @@ print("PY-VERIFY-OK")
 }
 
 // TestRulePackagePySignGoVerify Python 签名 → Go 验签（双向互验方向 2）。
+// AUD-P1-07：包内自带公钥不得架空信任锚——与锚不一致必须拒绝。
+func TestVerifyRulePackageRejectsForeignInPackKey(t *testing.T) {
+	dir := t.TempDir()
+	atkPriv := filepath.Join(dir, "atk_private.pem")
+	atkPub := filepath.Join(dir, "atk_public.pem")
+	if _, err := GenerateRuleKeypair(atkPriv, atkPub, 2048); err != nil {
+		t.Fatal(err)
+	}
+	anchorPriv := filepath.Join(dir, "anchor_private.pem")
+	anchorPub := filepath.Join(dir, "anchor_public.pem")
+	if _, err := GenerateRuleKeypair(anchorPriv, anchorPub, 2048); err != nil {
+		t.Fatal(err)
+	}
+	rulesDir := filepath.Join(dir, "rules")
+	if err := os.MkdirAll(rulesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r1 := filepath.Join(rulesDir, "weak_passwords.txt")
+	_ = os.WriteFile(r1, []byte("root\n"), 0o644)
+	outZip := filepath.Join(dir, "attacker-signed.zip")
+	if _, err := BuildRulePackage("投毒包", "1.0", []string{r1}, outZip, atkPriv, atkPub, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	// 有信任锚（软件方公钥）→ 必须拒绝
+	if rep := VerifyRulePackage(outZip, "", anchorPub); rep.OK {
+		t.Fatalf("包内自带攻击者公钥应被信任锚拒绝: %+v", rep)
+	}
+	// 无信任锚 → 包内公钥不可自证，同样拒绝
+	if rep := VerifyRulePackage(outZip, "", ""); rep.OK {
+		t.Fatal("无信任锚时包内自带公钥应被拒绝")
+	}
+	// 正向：包内公钥与信任锚一致 → 通过
+	okZip := filepath.Join(dir, "ok.zip")
+	if _, err := BuildRulePackage("正常包", "1.0", []string{r1}, okZip, anchorPriv, anchorPub, true, ""); err != nil {
+		t.Fatal(err)
+	}
+	rep := VerifyRulePackage(okZip, "", anchorPub)
+	if !rep.OK {
+		t.Fatalf("包内公钥与信任锚一致的包应通过: %v", rep.Errors)
+	}
+}
+
 func TestRulePackagePySignGoVerify(t *testing.T) {
 	pythonBin, err := exec.LookPath("python")
 	if err != nil {
 		t.Skip("python not available")
 	}
 	dir := t.TempDir()
+	pub := filepath.Join(dir, "kpub.pem") // Python 脚本导出公钥到此处（AUD-P1-07 后作为显式验签公钥）
 	r1 := filepath.Join(dir, "log_field_maps.json")
 	_ = os.WriteFile(r1, []byte(`{"field": "map"}`), 0o644)
 	outZip := filepath.Join(dir, "pypkg.zip")
@@ -163,7 +206,7 @@ import base64, hashlib, io, json, os, sys, zipfile
 from Crypto.Hash import SHA256
 from Crypto.PublicKey import RSA
 from Crypto.Signature import pkcs1_15
-out_zip, src_file = sys.argv[1], sys.argv[2]
+out_zip, src_file, pub_out = sys.argv[1], sys.argv[2], sys.argv[3]
 key = RSA.generate(2048)
 files = {"log_field_maps.json": hashlib.sha256(open(src_file, "rb").read()).hexdigest()}
 manifest = {"format": "dsra-rulepkg", "version": "1.0", "name": "py-pkg",
@@ -175,17 +218,19 @@ with zipfile.ZipFile(out_zip, "w", zipfile.ZIP_DEFLATED) as zf:
     zf.writestr("manifest.sig", base64.b64encode(sig).decode("ascii"))
     zf.writestr("public.pem", key.publickey().export_key())
     zf.writestr("log_field_maps.json", open(src_file, "rb").read())
+    open(pub_out, "wb").write(key.publickey().export_key())
 print("PY-SIGN-OK")
 `
-	if err := runPython(pythonBin, script, outZip, r1); err != nil {
+	if err := runPython(pythonBin, script, outZip, r1, pub); err != nil {
 		t.Fatalf("python sign failed: %v", err)
 	}
 
-	rep := VerifyRulePackage(outZip, "", "") // 包内 public.pem
+	// AUD-P1-07：包内公钥不再作为信任来源——互验改用显式公钥路径。
+	rep := VerifyRulePackage(outZip, pub, "")
 	if !rep.OK {
 		t.Fatalf("go verify python package failed: %v", rep.Errors)
 	}
-	if rep.Manifest.PackageVersion != "9.9" || rep.PublicKey != "包内 public.pem" {
+	if rep.Manifest.PackageVersion != "9.9" || rep.PublicKey != pub {
 		t.Errorf("report = %+v", rep)
 	}
 }
