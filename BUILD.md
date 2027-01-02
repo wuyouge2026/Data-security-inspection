@@ -1,6 +1,6 @@
 # 打包与发布流程（BUILD）
 
-> ⚠️ **本文档描述 Python 遗留版（已归档至 `_python_legacy_20261205/`）**。
+> ⚠️ **本文档描述 Python 遗留版（其源码已于 2027-01-02 删除，如需查阅可回溯提交 `22974ef` 前后的历史）。**
 > 当前主交付为 Go 版（dsra-go/）：打包入口 `dsra-go/scripts/build_release.ps1`，
 > 用户手册 `dsra-go/docs/使用手册_Go版.md`。下文仅适用于历史版本维护。
 
