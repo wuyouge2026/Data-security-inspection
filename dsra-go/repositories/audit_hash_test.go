@@ -5,6 +5,7 @@ package repositories
 // pythonStyleJSON 与 Python json.dumps(sort_keys=True, ensure_ascii=False) 字节级互验。
 
 import (
+	"crypto/rand"
 	"database/sql"
 	"os"
 	"os/exec"
@@ -47,6 +48,81 @@ func TestAuditHashChainWriteAndVerify(t *testing.T) {
 	}
 	if res2.BrokenAt != 3 {
 		t.Errorf("broken_at = %d, want 3", res2.BrokenAt)
+	}
+}
+
+// AUD-P2-18：HMAC 模式 + 混合链兼容 + hmac 条目拒绝无键校验。
+func TestAuditChainHMACModeAndMixedLegacy(t *testing.T) {
+	db := openTestDB(t)
+	audit := NewAuditRepo(db)
+	seedAuditUser(t, db)
+
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	audit.SetHMACKey(key)
+	for i := 0; i < 3; i++ {
+		if err := audit.LogOperation(1, "写入", "哈希链", "HMAC 条目 "+string(rune('A'+i)), "成功", "127.0.0.1"); err != nil {
+			t.Fatalf("hmac log %d: %v", i, err)
+		}
+	}
+	// 校验 algo 标记落库
+	var algo string
+	if err := db.QueryRow("SELECT hash_algo FROM operation_logs WHERE id = 1").Scan(&algo); err != nil {
+		t.Fatal(err)
+	}
+	if algo != "hmac" {
+		t.Fatalf("hash_algo = %q, want hmac", algo)
+	}
+	if res, err := audit.VerifyChain(); err != nil || !res.OK || res.Total != 3 {
+		t.Fatalf("hmac verify = %+v err=%v", res, err)
+	}
+
+	// fail-closed：密钥移除后追加 sha256 条目，旧 HMAC 条目不可校验 → 必须报错
+	// （不能静默用无键哈希冒充完整性校验）；重注入密钥后混合链全绿。
+	audit.SetHMACKey(nil)
+	for i := 0; i < 2; i++ {
+		if err := audit.LogOperation(1, "写入", "哈希链", "存量口径条目", "成功", "127.0.0.1"); err != nil {
+			t.Fatalf("legacy log %d: %v", i, err)
+		}
+	}
+	if res, err := audit.VerifyChain(); err != nil {
+		t.Fatal(err)
+	} else if res.OK {
+		t.Fatal("密钥移除后旧 HMAC 条目不可校验，应报错（fail-closed）")
+	}
+	audit.SetHMACKey(key)
+	if res, err := audit.VerifyChain(); err != nil || !res.OK || res.Total != 5 {
+		t.Fatalf("重注入密钥后混合链 verify = %+v err=%v", res, err)
+	}
+
+	// 篡改 HMAC 条目 → 检出
+	if _, err := db.Exec("UPDATE operation_logs SET operation_content = '被篡改' WHERE id = 2"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := audit.VerifyChain(); err != nil || res.OK || res.BrokenAt != 2 {
+		t.Fatalf("tampered hmac entry: %+v err=%v", res, err)
+	}
+
+	// hmac 条目在无密钥仓库中 → 明确报错（不可用 sha256 冒充）
+	db2 := openTestDB(t)
+	audit2 := NewAuditRepo(db2)
+	seedAuditUser(t, db2)
+	audit2.SetHMACKey(key)
+	if err := audit2.LogOperation(1, "写入", "哈希链", "HMAC 条目", "成功", "127.0.0.1"); err != nil {
+		t.Fatal(err)
+	}
+	audit2.SetHMACKey(nil)
+	if res, err := audit2.VerifyChain(); err != nil {
+		t.Fatal(err)
+	} else if res.OK {
+		t.Fatal("hmac 条目在无密钥仓库中应校验失败")
+	} else {
+		joined := strings.Join(res.Errors, ";")
+		if !strings.Contains(joined, "未注入校验密钥") {
+			t.Errorf("错误应提示密钥未注入: %v", res.Errors)
+		}
 	}
 }
 

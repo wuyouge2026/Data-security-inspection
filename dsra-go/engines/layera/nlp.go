@@ -87,13 +87,20 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 	}
 	script := ""
 	for _, cand := range []string{
-		filepath.Join("ai_nlp", "sidecar.py"),                       // cwd = dsra-go（exe 形态）
-		filepath.Join("..", "..", "ai_nlp", "sidecar.py"),           // 测试 cwd = engines/layera → dsra-go/ai_nlp
-		filepath.Join(modelDir, "..", "ai_nlp", "sidecar.py"),       // 模型目录同级
+		filepath.Join("ai_nlp", "sidecar.py"),             // cwd = dsra-go（exe 形态）
+		filepath.Join("..", "..", "ai_nlp", "sidecar.py"), // 测试 cwd = engines/layera → dsra-go/ai_nlp
 	} {
 		if _, serr := os.Stat(cand); serr == nil {
 			script = cand
 			break
+		}
+	}
+	// AUD-P2-25：模型目录同级候选仅限默认模型目录（随应用分发的固定布局）——
+	// 自定义模型目录可携带任意 sidecar.py，不得注入脚本路径（模型包投毒面）。
+	if script == "" && isDefaultModelDir(modelDir) {
+		cand := filepath.Join(modelDir, "..", "ai_nlp", "sidecar.py")
+		if _, serr := os.Stat(cand); serr == nil {
+			script = cand
 		}
 	}
 	if script == "" {
@@ -164,6 +171,21 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 			return c, fmt.Errorf("sidecar 加载失败: %s", ev.Error)
 		}
 	}
+}
+
+// isDefaultModelDir 判断是否为随应用分发的默认模型目录（AUD-P2-25：
+// 仅默认布局允许从模型目录同级解析 sidecar 脚本，自定义目录不可信）。
+func isDefaultModelDir(modelDir string) bool {
+	def := NLPDefaultModelDir()
+	if def == "" {
+		return false
+	}
+	absM, err1 := filepath.Abs(modelDir)
+	absD, err2 := filepath.Abs(def)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return filepath.Clean(absM) == filepath.Clean(absD)
 }
 
 // SemanticScore 批量语义打分（单请求含全部文本，减少往返）。

@@ -80,15 +80,14 @@ func (s *EvidenceService) AddEvidence(userID int64, projectID, resultID int64,
 	if err != nil {
 		return nil, err
 	}
-	if err := crypto.WriteEncryptedFile(dst, raw, k); err != nil {
+	// AUD-P2-24：就地加密写盘——峰值内存由 ~2×（明文+密文）降为 1×（密文复用
+	// 明文底层数组），且密文哈希免二次读盘。
+	sum, err := crypto.WriteEncryptedFileInPlace(dst, raw, k)
+	if err != nil {
 		return nil, fmt.Errorf("证据加密落盘失败: %w", err)
 	}
-	// 修复 P2：记录密文 SHA-256（0013），读取时校验——无认证 AES-CBC 下
-	// 落盘文件被篡改不再无留痕。
-	sum, herr := fileSHA256(dst)
-	if herr != nil {
-		return nil, fmt.Errorf("计算证据完整性哈希失败: %w", herr)
-	}
+	// 修复 P2：记录密文 SHA-256（0013），读取时校验——落盘文件被篡改不再无留痕。
+	sum = strings.ToLower(sum)
 	m := &models.EvidenceMaterial{
 		ProjectID: projectID, ResultID: resultID,
 		FileName: base, FilePath: dst,

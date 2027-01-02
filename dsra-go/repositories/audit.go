@@ -2,8 +2,11 @@ package repositories
 
 import (
 	"bytes"
+	"context"
+	"crypto/hmac"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +24,7 @@ import (
 type AuditRepo struct {
 	db         *sql.DB
 	anchorPath string // 外置链锚点文件（可选；Bootstrap 注入 data/audit_anchor）
+	hmacKey    []byte // AUD-P2-18：审计链 HMAC 密钥（可选；Bootstrap 注入，nil = 无键 sha256 模式）
 }
 
 // NewAuditRepo 构造。
@@ -30,6 +34,9 @@ func NewAuditRepo(db *sql.DB) *AuditRepo { return &AuditRepo{db: db} }
 // 能写库的攻击者可整链重算伪造校验通过；最新 self_hash 落库外文件后，
 // 整链重写将与锚点不符而被检出）。空路径 = 不启用（既有测试兼容）。
 func (r *AuditRepo) SetAnchorPath(p string) { r.anchorPath = p }
+
+// SetHMACKey 注入审计链 HMAC 密钥（AUD-P2-18；nil = 无键 sha256 兼容模式）。
+func (r *AuditRepo) SetHMACKey(k []byte) { r.hmacKey = k }
 
 // EnsureSystemAuditUser 返回系统审计账户 id（幂等创建）。用于 user_id<=0 的
 // 系统事件落库：账户 is_active=0 且口令哈希不可校验，仅供外键引用，无法登录。
@@ -57,16 +64,27 @@ func (r *AuditRepo) EnsureSystemAuditUser() (int64, error) {
 // payload 键序/分隔符与 Python json.dumps(sort_keys=True, ensure_ascii=False) 字节一致，
 // 保证 Go 追加的日志可与旧 Python 库的链无缝续接并全链重算校验。
 func (r *AuditRepo) LogOperation(userID int64, opType, module, content, result, ip string) error {
-	tx, err := r.db.Begin()
+	// AUD-P2-23：BEGIN IMMEDIATE 在事务开始即取写锁——prev_hash 读取在写锁内完成，
+	// 跨进程（--multi 双实例）并发写不再读到同一 prev 而链分叉；busy_timeout 兜底等待。
+	// （独占连接：事务语句必须同连接执行）
+	ctx := context.Background()
+	conn, err := r.db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("insert operation log: begin: %w", err)
+		return fmt.Errorf("insert operation log: conn: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("insert operation log: begin immediate: %w", err)
+	}
+	rollback := func(reason string, cause error) error {
+		_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		return fmt.Errorf("%s: %w", reason, cause)
 	}
 	var prevHash string
-	if err := tx.QueryRow(
+	if err := conn.QueryRowContext(ctx,
 		"SELECT COALESCE(self_hash, '') FROM operation_logs ORDER BY id DESC LIMIT 1",
 	).Scan(&prevHash); err != nil && err != sql.ErrNoRows {
-		_ = tx.Rollback()
-		return fmt.Errorf("insert operation log: read prev hash: %w", err)
+		return rollback("insert operation log: read prev hash", err)
 	}
 	createdAt := time.Now().Format("2006-01-02 15:04:05")
 	payload := pythonStyleJSON(map[string]any{
@@ -78,18 +96,22 @@ func (r *AuditRepo) LogOperation(userID int64, opType, module, content, result, 
 		"ip_address":        ip,
 		"created_at":        createdAt,
 	})
-	sum := sha256.Sum256([]byte(prevHash + payload))
-	selfHash := fmt.Sprintf("%x", sum)
-	if _, err := tx.Exec(`INSERT INTO operation_logs
-		(user_id, operation_type, operation_module, operation_content, operation_result,
-		 ip_address, created_at, prev_hash, self_hash)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		userID, opType, module, content, result, ip, createdAt, prevHash, selfHash); err != nil {
-		_ = tx.Rollback()
-		return fmt.Errorf("insert operation log: %w", err)
+	// AUD-P2-18：注入 HMAC 密钥时链哈希升级为 HMAC-SHA256，并逐条落 hash_algo 标记；
+	// 未注入（旧库/密钥不可用）兼容无键 sha256 口径。
+	algo := "sha256"
+	if r.hmacKey != nil {
+		algo = "hmac"
 	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("insert operation log: commit: %w", err)
+	selfHash := chainHash(r.hmacKey, prevHash, payload)
+	if _, err := conn.ExecContext(ctx, `INSERT INTO operation_logs
+		(user_id, operation_type, operation_module, operation_content, operation_result,
+		 ip_address, created_at, prev_hash, self_hash, hash_algo)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		userID, opType, module, content, result, ip, createdAt, prevHash, selfHash, algo); err != nil {
+		return rollback("insert operation log", err)
+	}
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return rollback("insert operation log: commit", err)
 	}
 	// 外置锚点同步（best-effort，失败不影响日志写入）；
 	// AUD-P2：写失败时落 .stale 标记——VerifyChain 据此区分“锚点陈旧（写失败）”
@@ -104,6 +126,18 @@ func (r *AuditRepo) LogOperation(userID int64, opType, module, content, result, 
 		}
 	}
 	return nil
+}
+
+// chainHash 计算链哈希（AUD-P2-18）：注入 HMAC 密钥时为 HMAC-SHA256，
+// 否则兼容旧无键 sha256 口径。
+func chainHash(key []byte, prevHash, payload string) string {
+	if key != nil {
+		mac := hmac.New(sha256.New, key)
+		mac.Write([]byte(prevHash + payload))
+		return hex.EncodeToString(mac.Sum(nil))
+	}
+	sum := sha256.Sum256([]byte(prevHash + payload))
+	return fmt.Sprintf("%x", sum)
 }
 
 // pythonStyleJSON 复刻 Python json.dumps(sort_keys=True, ensure_ascii=False) 的
@@ -157,7 +191,8 @@ func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
 	rows, err := r.db.Query(`SELECT id, COALESCE(user_id,0), COALESCE(operation_type,''),
 		COALESCE(operation_module,''), COALESCE(operation_content,''),
 		COALESCE(operation_result,''), COALESCE(ip_address,''),
-		COALESCE(created_at,''), COALESCE(prev_hash,''), COALESCE(self_hash,'')
+		COALESCE(created_at,''), COALESCE(prev_hash,''), COALESCE(self_hash,''),
+		COALESCE(hash_algo,'sha256')
 		FROM operation_logs ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -169,9 +204,9 @@ func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
 	first := true
 	for rows.Next() {
 		var id, userID int64
-		var opType, module, content, result, ip, createdAt, prevHash, selfHash string
+		var opType, module, content, result, ip, createdAt, prevHash, selfHash, hashAlgo string
 		if err := rows.Scan(&id, &userID, &opType, &module, &content, &result, &ip,
-			&createdAt, &prevHash, &selfHash); err != nil {
+			&createdAt, &prevHash, &selfHash, &hashAlgo); err != nil {
 			return nil, err
 		}
 		res.Total++
@@ -193,14 +228,23 @@ func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
 			"ip_address":        ip,
 			"created_at":        createdAt,
 		})
-		sum := sha256.Sum256([]byte(prevHash + payload))
-		expect := fmt.Sprintf("%x", sum)
+		// AUD-P2-18：按逐条 hash_algo 校验（hmac=密钥哈希；sha256=无键兼容存量），
+		// hmac 条目绝不接受无键哈希冒充。
+		var algoKey []byte
+		if hashAlgo == "hmac" {
+			algoKey = r.hmacKey
+		}
+		expect := chainHash(algoKey, prevHash, payload)
 		if expect != selfHash {
 			res.OK = false
 			if res.BrokenAt == 0 {
 				res.BrokenAt = id
 			}
-			res.Errors = append(res.Errors, fmt.Sprintf("条目 %d self_hash 不匹配（内容被改动）", id))
+			msg := fmt.Sprintf("条目 %d self_hash 不匹配（内容被改动）", id)
+			if hashAlgo == "hmac" && r.hmacKey == nil {
+				msg += "：该条目为 HMAC 模式但当前未注入校验密钥"
+			}
+			res.Errors = append(res.Errors, msg)
 		}
 		prev = selfHash
 		last = selfHash

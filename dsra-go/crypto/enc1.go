@@ -17,6 +17,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha1"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -328,13 +329,48 @@ func ReadEncryptedBytesCompat(data, currentKey []byte) ([]byte, error) {
 	}
 }
 
-// WriteEncryptedFile 以 DSRA-ENC1 格式写文件。
+// WriteEncryptedFile 以 DSRA-ENC2 格式写文件。
 func WriteEncryptedFile(path string, plain, key []byte) error {
 	payload, err := SealFilePayloadV2(plain, key)
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(path, payload, 0o600)
+}
+
+// WriteEncryptedFileInPlace 就地加密写盘（AUD-P2-24）：密文复用明文底层数组，
+// 大文件（500MB 证据）峰值内存由 ~2× 降为 ~1×；密文 SHA-256 免二次读盘。
+// 产出与 WriteEncryptedFile 字节序列完全一致（DSRA-ENC2），返回密文哈希小写十六进制。
+func WriteEncryptedFileInPlace(dstPath string, plain []byte, key []byte) (string, error) {
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return "", err
+	}
+	gcm, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", err
+	}
+	nonce := make([]byte, gcm.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return "", fmt.Errorf("read nonce: %w", err)
+	}
+	// 就地加密：AEAD 接口明确支持 dst 与 plaintext 完全重叠（plain[:0] 作为 dst）。
+	ct := gcm.Seal(plain[:0], nonce, plain, nil)
+	f, err := os.OpenFile(dstPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	h := sha256.New()
+	for _, part := range [][]byte{[]byte(Magic2), nonce, ct} {
+		if _, err := f.Write(part); err != nil {
+			return "", err
+		}
+		if _, err := h.Write(part); err != nil {
+			return "", err
+		}
+	}
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
 }
 
 // HashPassword 生成 bcrypt 哈希（cost 12，与 Python bcrypt.gensalt() 默认一致）。

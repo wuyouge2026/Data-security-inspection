@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"dsra-go/crypto"
 	"dsra-go/repositories"
 )
 
@@ -183,6 +184,11 @@ func (s *Services) Bootstrap(dataDir string) error {
 			s.EvidenceImports.SetDBPath(filepath.Join(dataDir, "dsra-go.db"))
 			s.LayerB.SetDBPath(filepath.Join(dataDir, "dsra-go.db"))
 			s.Audits.SetAnchorPath(filepath.Join(dataDir, "audit_anchor"))
+			// AUD-P2-18：审计链 HMAC 密钥（与证据密钥同等保护；不可用时退回
+			// 无键 sha256 兼容模式，可用性优先）。
+			if k, kerr := crypto.LoadOrCreateDataKey(filepath.Join(dataDir, "audit_hmac.key")); kerr == nil {
+				s.Audits.SetHMACKey(k)
+			}
 		}
 		// 策略模板注入（Depth/LayerB/Policy 共用规则目录解析）
 		rulesDirFn := func() string {

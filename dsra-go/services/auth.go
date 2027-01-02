@@ -44,6 +44,9 @@ func (a *AuditService) Log(userID int64, opType, module, content, result, ip str
 // SetAnchorPath 设置审计链外置锚点文件路径（Bootstrap 注入）。
 func (a *AuditService) SetAnchorPath(p string) { a.repo.SetAnchorPath(p) }
 
+// SetHMACKey 注入审计链 HMAC 密钥（AUD-P2-18；nil = 无键 sha256 兼容模式）。
+func (a *AuditService) SetHMACKey(k []byte) { a.repo.SetHMACKey(k) }
+
 // Query 分页查询日志。
 func (a *AuditService) Query(q repositories.QueryLogQuery) ([]*models.OperationLog, int, error) {
 	return a.repo.QueryLogs(q)
