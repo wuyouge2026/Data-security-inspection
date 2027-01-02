@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"dsra-go/engines/layera"
+	"dsra-go/models"
 )
 
 // ① 敏感扫描例外清单（对齐 Macie allow list）。
@@ -65,6 +66,45 @@ func TestSchedulerDueAndRun(t *testing.T) {
 }
 
 // ③ 资产级风险聚合评分（可解释加权公式）。
+// AUD-P1-09：已分析（英文等级 high）风险必须抬升资产风险维度分。
+func TestAssetRiskScoresCountsAnalyzedRisk(t *testing.T) {
+	svc := newBundleTestServices(t)
+	admin := loginAdmin(t, svc)
+	pid := mustCreateProject(t, svc, admin.ID, "资产评分含已分析风险")
+	if _, err := svc.Assets.SaveRow(admin.ID, pid, "structured",
+		map[string]any{"app_system": "核心业务系统", "database_name": "mysql",
+			"table_name": "user", "field_name": "phone", "field_description": "重要"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	rid, err := svc.Risks.Identify(admin.ID, &models.Risk{
+		ProjectID: pid, RiskDimension: "数据安全技术", RiskCategory: "3-2. 身份鉴别与访问控制",
+		RiskDescription: "弱口令和未定期更换密码", AffectedAssets: "核心业务系统",
+	}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 批量评定入库（level=high，英文）
+	if _, err := svc.Risks.AnalyzeBatch(admin.ID, []int64{rid}, 5, 3, ""); err != nil {
+		t.Fatal(err)
+	}
+	scores, err := svc.AssetScore.GetAssetRiskScores(admin.ID, pid, "127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range scores {
+		if s.AppSystem == "核心业务系统" {
+			found = true
+			if s.Dimensions["risk"] == 0 {
+				t.Fatalf("AUD-P1-09：已分析 high 风险的资产 risk 维度仍为 0（英文等级不在词表）: %+v", s)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("asset score missing: %+v", scores)
+	}
+}
+
 func TestAssetRiskScores(t *testing.T) {
 	svc := newBundleTestServices(t)
 	admin := loginAdmin(t, svc)

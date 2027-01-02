@@ -31,6 +31,7 @@ type NLPClient struct {
 	scanner  *bufio.Scanner
 	lines    chan string  // sidecar 输出行（reader goroutine 供给；修复阻塞读挂死）
 	done     chan struct{} // Close 时关闭，解除 reader 阻塞
+	closed   bool          // AUD-P1-13：Close 幂等标记
 	ready    bool
 	lastErr  string
 	Disabled bool // 降级标记（启动失败/连续超时后置位）
@@ -139,6 +140,7 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 			c.Disabled = true
 			c.lastErr = "sidecar 启动中退出/超时"
 			_ = cmd.Process.Kill()
+			go func() { _ = cmd.Wait() }() // AUD-P1-13：回收子进程防僵尸
 			return c, fmt.Errorf("sidecar 启动失败（%v）", rerr)
 		}
 		var ev struct {
@@ -157,6 +159,7 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 			c.Disabled = true
 			c.lastErr = ev.Error
 			_ = cmd.Process.Kill()
+			go func() { _ = cmd.Wait() }() // AUD-P1-13：回收子进程防僵尸
 			return c, fmt.Errorf("sidecar 加载失败: %s", ev.Error)
 		}
 	}
@@ -298,14 +301,28 @@ func (c *NLPClient) SimilarityMatch(in SimilarityMatchInput) ([]MatchResult, err
 	}
 }
 
-// Close 终止 sidecar。
+// Close 终止 sidecar（AUD-P1-13：持锁串行化与在途写；shutdown→Kill→Wait 回收，
+// 关闭 done 解除 reader goroutine 阻塞，防止僵尸进程与管道写竞态）。
 func (c *NLPClient) Close() {
-	if c == nil || c.cmd == nil || c.cmd.Process == nil {
+	if c == nil {
 		return
 	}
-	_, _ = c.stdin.Write([]byte(`{"op":"shutdown"}` + "\n"))
-	time.Sleep(200 * time.Millisecond)
-	_ = c.cmd.Process.Kill()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.cmd == nil {
+		return
+	}
+	c.closed = true
+	if c.stdin != nil {
+		_, _ = c.stdin.Write([]byte(`{"op":"shutdown"}` + "\n"))
+	}
+	if c.cmd.Process != nil {
+		_ = c.cmd.Process.Kill()
+	}
+	go func() { _ = c.cmd.Wait() }() // 回收子进程，防僵尸
+	if c.done != nil {
+		close(c.done)
+	}
 }
 
 // NLPScore 单条语义打分结果。

@@ -38,7 +38,12 @@ type AssetRiskScore struct {
 // 暴露面：该资产相关 layerb/webvuln 公网暴露发现数映射（min(100, n*10)）。
 func assetDimensionScores(sensitiveLevel string, riskLevelMax string, failCount int, exposureCount int) map[string]int {
 	sensMap := map[string]int{"核心数据": 100, "C4": 100, "重要数据": 70, "C3": 70, "一般数据": 30, "C2": 30}
-	riskMap := map[string]int{"重大": 100, "高": 80, "中": 60, "低": 40, "轻微": 20}
+	// AUD-P1-09：风险分析入库等级为英文（riskengine ClassifyScore：high/medium/low），
+	// 词表补英文键，消除“已分析风险恒 0 分、未分析反而得分”的方向颠倒。
+	riskMap := map[string]int{
+		"重大": 100, "高": 80, "中": 60, "低": 40, "轻微": 20,
+		"high": 80, "medium": 60, "low": 40,
+	}
 	sens := sensMap[sensitiveLevel]
 	if sens == 0 {
 		sens = 0
@@ -218,7 +223,9 @@ func str(v any) string {
 func rank(level string) int { return rankLevel(level) }
 
 func rankLevel(level string) int {
-	order := []string{"", "轻微", "低", "中", "高", "重大", "一般数据", "重要数据", "核心数据", "C1", "C2", "C3", "C4"}
+	// AUD-P1-09：并入英文等级键（low/medium/high 与中文低/中/高同位，保持单调）。
+	order := []string{"", "轻微", "low", "低", "中", "medium", "高", "high", "重大",
+		"一般数据", "重要数据", "核心数据", "C1", "C2", "C3", "C4"}
 	for i, l := range order {
 		if level == l {
 			return i

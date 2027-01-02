@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"dsra-go/core"
 	"dsra-go/aiassist"
@@ -41,11 +42,22 @@ func svcMustChangeErr() error { return services.ErrMustChangePassword }
 type App struct {
 	ctx        context.Context
 	svc        *services.Services
+	// AUD-P1-11：svc/orch 在数据库恢复时被关闭并整体替换，读写需经 svcMu；
+	// restoring 为真期间拒绝所有业务绑定调用。
+	svcMu      sync.RWMutex
+	restoring  atomic.Bool
 	orch       *execution.Orchestrator
 	engines    *engines.Registry
 	rulesDirFn func() string
 	sessionMu  sync.Mutex // 保护 currentUser（修复 P3：Wails 并发调用下数据竞争）
 	currentUser *models.User
+}
+
+// services 读取服务指针（并发安全快照；AUD-P1-11）。
+func (a *App) services() *services.Services {
+	a.svcMu.RLock()
+	defer a.svcMu.RUnlock()
+	return a.svc
 }
 
 func (a *App) SetServices(s *services.Services) { a.svc = s }
@@ -64,10 +76,24 @@ func (a *App) currentUserID() int64 {
 // requireReady 服务初始化门禁（无登录要求）：仅用于登录/改密/对话框等
 // 登录前必须可用的最低门槛绑定。
 func (a *App) requireReady() error {
-	if a.svc == nil {
+	a.svcMu.RLock()
+	svc := a.svc
+	a.svcMu.RUnlock()
+	if svc == nil {
 		return fmt.Errorf("服务未初始化")
 	}
+	if a.restoring.Load() {
+		return fmt.Errorf("数据库恢复中，请稍后再试")
+	}
 	return nil
+}
+
+// sessionUser 会话快照读取（AUD-P1-10：所有 currentUser 读点统一走 sessionMu，
+// 消除与 Login/Logout 加锁写的并发竞争）。
+func (a *App) sessionUser() *models.User {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
+	return a.currentUser
 }
 
 // requireLogin 服务就绪 + 已登录门禁（修复 P1：未登录/任意 JS 可执行业务操作）。
@@ -75,7 +101,7 @@ func (a *App) requireLogin() error {
 	if err := a.requireReady(); err != nil {
 		return err
 	}
-	if a.currentUser == nil {
+	if a.sessionUser() == nil {
 		return fmt.Errorf("未登录")
 	}
 	return nil
@@ -96,15 +122,16 @@ func (a *App) requireAdmin() error {
 	if err := a.requireSvc(); err != nil {
 		return err
 	}
-	if a.currentUser == nil {
+	u := a.sessionUser()
+	if u == nil {
 		return fmt.Errorf("未登录")
 	}
 	// AUD-P2-13：强制改密口径与 requireOperational 对齐（管理员待改密态同样
 	// 不得执行管理操作），消除角色门禁绕过业务封锁的缝隙。
-	if a.currentUser.MustChangePassword {
+	if u.MustChangePassword {
 		return svcMustChangeErr()
 	}
-	if a.currentUser.Role != "admin" {
+	if u.Role != "admin" {
 		return fmt.Errorf("权限不足：该操作仅管理员可用")
 	}
 	return nil
@@ -116,10 +143,11 @@ func (a *App) requireOperational() error {
 	if err := a.requireSvc(); err != nil {
 		return err
 	}
-	if a.currentUser == nil {
+	u := a.sessionUser()
+	if u == nil {
 		return fmt.Errorf("未登录")
 	}
-	if a.currentUser.MustChangePassword {
+	if u.MustChangePassword {
 		return svcMustChangeErr()
 	}
 	return nil
@@ -1109,6 +1137,8 @@ func (a *App) destroy() {
 		// 修复 P2：退出前回收 NLP/LLM sidecar 子进程（含已加载模型），
 		// 防止孤儿进程驻留累积。
 		a.svc.Risks.ResetAI()
+		// AUD-P1-12：分类分级 sidecar 同步回收。
+		a.svc.Classify.ResetNLP()
 		_ = a.svc.DB.Close()
 	}
 }
@@ -1158,10 +1188,18 @@ func (a *App) ChangePassword(oldPassword, newPassword, ip string) error {
 	if err := a.svc.Auth.ChangePassword(a.currentUserID(), oldPassword, newPassword, ip); err != nil {
 		return err
 	}
-	// 改密成功：刷新会话内用户状态（解除业务功能拦截）
-	if a.currentUser != nil {
-		if u, gerr := a.svc.Auth.GetUserByID(a.currentUser.ID); gerr == nil {
-			a.currentUser = u
+	// 改密成功：刷新会话内用户状态（解除业务功能拦截）——持锁读旧指针，
+	// 释放锁后拉取，再持锁校验指针未变才写回（AUD-P1-10）。
+	a.sessionMu.Lock()
+	old := a.currentUser
+	a.sessionMu.Unlock()
+	if old != nil {
+		if u, gerr := a.svc.Auth.GetUserByID(old.ID); gerr == nil {
+			a.sessionMu.Lock()
+			if a.currentUser == old {
+				a.currentUser = u
+			}
+			a.sessionMu.Unlock()
 		}
 	}
 	return nil
@@ -1371,7 +1409,12 @@ func (a *App) SaveAIConfig(cfg services.AIConfig, ip string) (services.AIConfig,
 	if err := a.requireAdmin(); err != nil {
 		return cfg, err
 	}
-	return a.svc.Risks.SaveAIConfig(a.currentUserID(), cfg, ip)
+	out, err := a.svc.Risks.SaveAIConfig(a.currentUserID(), cfg, ip)
+	if err == nil {
+		// AUD-P1-12：配置变更同步重置分类分级 sidecar（下次按新配置懒加载）。
+		a.svc.Classify.ResetNLP()
+	}
+	return out, err
 }
 
 // ListLLMModels 拉取 LLM 端点可用模型列表（GET /models，供 AI 增强页可选下拉）。
@@ -1590,6 +1633,15 @@ func (a *App) ValidateRestoreFile(path string) (*repositories.SQLiteValidationRe
 func (a *App) RestoreDatabase(backupPath, ip string) (*services.LegacyImportSummary, error) {
 	if err := a.requireAdmin(); err != nil {
 		return nil, err
+	}
+	// AUD-P1-11：恢复全程互斥并拒绝其他业务调用；先停旧编排器，避免在途任务
+	// 持有被关闭的旧连接。
+	a.svcMu.Lock()
+	defer a.svcMu.Unlock()
+	a.restoring.Store(true)
+	defer a.restoring.Store(false)
+	if a.orch != nil {
+		a.orch.Close()
 	}
 	res, err := a.svc.System.ValidateBackup(backupPath)
 	if err != nil {

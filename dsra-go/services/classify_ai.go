@@ -15,6 +15,18 @@ import (
 	"dsra-go/engines/layera"
 )
 
+// ResetNLP 关闭并重置分类分级 NLP sidecar（AUD-P1-12：配置变更/应用退出时
+// 与 RiskService.ResetAI 同步回收，避免孤儿模型进程驻留）。
+func (s *ClassifyService) ResetNLP() {
+	s.nlpMu.Lock()
+	defer s.nlpMu.Unlock()
+	if s.nlp != nil {
+		s.nlp.Close()
+		s.nlp = nil
+	}
+	s.nlpOnce = false
+}
+
 // ensureNLPClassify 分类分级 NLP 懒加载（与 RiskService 同模式；共用 AI 增强页开关）。
 func (s *ClassifyService) ensureNLPClassify() *layera.NLPClient {
 	s.nlpMu.Lock()

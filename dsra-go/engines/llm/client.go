@@ -279,7 +279,8 @@ func (c *LLMClient) Ping() (bool, string, error) {
 	return true, strings.TrimSpace(text), nil
 }
 
-// Close 终止 sidecar。
+// Close 终止 sidecar（AUD-P1-13：shutdown→Kill→Wait 回收子进程防僵尸；
+// close(done) 解除 reader goroutine 阻塞）。
 func (c *LLMClient) Close() {
 	if c == nil || c.cmd == nil || c.cmd.Process == nil {
 		return
@@ -291,7 +292,10 @@ func (c *LLMClient) Close() {
 			close(c.done)
 		}
 	}
-	_, _ = c.stdin.Write([]byte(`{"op":"shutdown"}` + "\n"))
+	if c.stdin != nil {
+		_, _ = c.stdin.Write([]byte(`{"op":"shutdown"}` + "\n"))
+	}
 	time.Sleep(200 * time.Millisecond)
 	_ = c.cmd.Process.Kill()
+	go func() { _ = c.cmd.Wait() }() // 回收子进程，防僵尸
 }
