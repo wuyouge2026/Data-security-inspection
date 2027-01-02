@@ -62,11 +62,10 @@ var likelihoodKeywordRules = []struct {
 // 影响文案含“泄露/核心数据”等高分词，若参与词表评分会把全部风险抬到 h4-h5，
 // 因此评分仅作用于陈述部分；旧版短描述无标记则全文参与（行为不变）。
 func statementPart(desc string) string {
-	if i := strings.Index(desc, "各层面存在如下风险"); i > 0 {
-		return desc[:i]
-	}
-	if i := strings.Index(desc, "各层面"); i > 0 {
-		return desc[:i]
+	for _, m := range []string{"影响层面：", "影响层面:", "各层面存在如下风险", "各层面"} {
+		if i := strings.Index(desc, m); i > 0 {
+			return desc[:i]
+		}
 	}
 	return desc
 }

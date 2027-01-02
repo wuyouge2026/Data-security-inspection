@@ -176,6 +176,15 @@ func (d *ReportData) toReportgen() *reportgen.AssessmentReport {
 			out.RiskSources = append(out.RiskSources, s)
 		}
 	}
+	// 国家影响层条件化：仅“涉及核心数据”（关键信息基础设施口径的现有最近似项目属性）
+	// 的项目在每条风险描述后追加“对国家而言”层；普通项目不含该层。
+	if p.InvolvesCoreData {
+		for _, row := range out.Risks {
+			if len(row) >= 4 {
+				row[3] += nationalLayerByDimension(row[1])
+			}
+		}
+	}
 	levelCounts := map[string]int{}
 	ivCounts := map[string]int{}
 	for i, r := range d.Risks {
@@ -315,6 +324,21 @@ func containsStr(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// nationalLayerByDimension 国家影响层句子（按风险维度，条件追加用）。
+// 触发口径：仅 InvolvesCoreData=true（关键信息基础设施口径的现有最近似项目属性）。
+func nationalLayerByDimension(dim string) string {
+	m := map[string]string{
+		"数据安全管理": "对国家而言，数据安全管理体系失效将削弱国家数据安全监管要求在本单位的落地，重要数据保护责任难以闭环。",
+		"数据处理活动": "对国家而言，数据处理活动涉及重要数据流动与出境环节，失控可能危害国家数据主权与安全利益。",
+		"数据安全技术": "对国家而言，承载重要数据的基础设施防护失效，可能被境外攻击者渗透利用，危及国家安全。",
+		"个人信息保护": "对国家而言，大规模个人信息违规处理损害社会公共利益，削弱国家个人信息保护制度的实施根基。",
+	}
+	if s, ok := m[dim]; ok {
+		return s
+	}
+	return "对国家而言，上述风险失控可能危及国家安全、公共利益和社会稳定。"
 }
 
 // nextVersion 报告版次：docx/PDF 同版（按 docx 计数）；xlsx 独立计数。
