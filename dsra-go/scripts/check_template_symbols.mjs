@@ -25,6 +25,13 @@ const GLOBALS = new Set([
   "console", "window", "document", "alert", "confirm", "prompt",
 ]);
 
+// JS 关键字：内联箭头函数体中的 if/for 等不是未定义符号调用（AUD-P1-04 补强）
+const JS_KEYWORDS = new Set([
+  "if", "else", "for", "while", "do", "switch", "case", "default", "return",
+  "try", "catch", "finally", "throw", "typeof", "new", "delete", "void",
+  "in", "of", "await", "yield", "function", "break", "continue",
+]);
+
 function* walk(dir) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -63,18 +70,21 @@ for (const file of walk(root)) {
   // 模板表达式中的函数调用名
   const exprs = [];
   for (const m of tpl.matchAll(/\{\{([\s\S]*?)\}\}/g)) exprs.push(m[1]);
+  // AUD-P1-04 防复发：事件绑定（@click/v-on:input）必须纳入表达式提取——
+  // 此前 @ 属性从未进入 exprs，事件引用未定义符号永不命中（死代码）。
+  for (const m of tpl.matchAll(/\s(?:@|v-on:)[\w.-]+\s*=\s*"([^"]*)"/g)) exprs.push(m[1]);
   for (const m of tpl.matchAll(/\s(?::[\w.-]+|v-if|v-else-if|v-show|v-for|v-model(?:\.\w+)?)\s*=\s*"([^"]*)"/g)) exprs.push(m[1]);
 
   const missing = new Set();
   for (const expr of exprs) {
     // 剔除字符串字面量与模板字面量（SVG transform="translate(...)" 等非 JS 调用）
     const code = expr.replace(/`[^`]*`/g, "").replace(/'[^']*'/g, "");
-    // 事件绑定纯标识符引用（@click="fnName" / v-on:input="handler"）——历史漏检点
-    for (const m of expr.matchAll(/(?:^|\s)(?:v-on:|@)[\w.]+\s*=\s*"([A-Za-z_$][\w$]*)"/g)) {
-      const name = m[1];
-      if (!GLOBALS.has(name) && !name.startsWith("$") && !defined.has(name) && !locals.has(name)) {
-        missing.add(name + " (事件引用)");
-      }
+    // AUD-P1-04 防复发：整段表达式为单一裸标识符（v-model="x"、:data="y"）必须已定义——
+    // 此前仅检查 :attr 形态且要求冒号前缀，v-model 裸标识符漏检。
+    const trimmed = code.trim();
+    if (/^[A-Za-z_$][\w$]*$/.test(trimmed) && !GLOBALS.has(trimmed) && !trimmed.startsWith("$") &&
+        !defined.has(trimmed) && !locals.has(trimmed)) {
+      missing.add(trimmed + " (裸标识符引用)");
     }
     // :prop="identifier"（值为单一裸标识符的属性引用，如 :data="levelPie"）
     for (const m of expr.matchAll(/(?:^|\s):[\w.-]+\s*=\s*"([A-Za-z_$][\w$]*)"\s*$/gm)) {
@@ -85,7 +95,7 @@ for (const file of walk(root)) {
     }
     for (const m of code.matchAll(/(?<![.\w$])([A-Za-z_$][\w$]*)\s*\(/g)) {
       const name = m[1]; // 负向后行断言排除 obj.method() 方法调用
-      if (GLOBALS.has(name) || name.startsWith("$")) continue;
+      if (GLOBALS.has(name) || name.startsWith("$") || JS_KEYWORDS.has(name)) continue;
       if (defined.has(name) || locals.has(name)) continue;
       missing.add(name);
     }

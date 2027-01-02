@@ -282,13 +282,32 @@ func (r *InterviewRepo) ImportQuestionBank(path string) (*QuestionBankMeta, []st
 	}
 	meta.ItemCount = n
 	// 落盘 data/questionbanks/<std_id>.json（离线可替换的包源记录）
+	// AUD-P2-04：std_id 来自导入 JSON 内容——白名单校验后再拼路径，
+	// 防 `..\\..` 写任意 .json（规则包投毒面）。
+	stdID := pack.StdID
+	if !validStdID(stdID) {
+		return nil, nil, fmt.Errorf("std_id 非法（仅限字母/数字/下划线/短横线，≤64 字符）：%q", stdID)
+	}
 	if err := os.MkdirAll(filepath.Join("data", "questionbanks"), 0o755); err != nil {
 		return nil, nil, err
 	}
-	if err := os.WriteFile(filepath.Join("data", "questionbanks", pack.StdID+".json"), raw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join("data", "questionbanks", stdID+".json"), raw, 0o644); err != nil {
 		return nil, nil, err
 	}
 	return meta, nil, nil
+}
+
+// validStdID 题库包标识白名单（AUD-P2-04：std_id 直接参与拼路径）。
+func validStdID(s string) bool {
+	if s == "" || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
 }
 
 // ListResultsJSON 返回项目访谈结果的原始 JSON（诊断/断言用；空结果必为 "[]"）。

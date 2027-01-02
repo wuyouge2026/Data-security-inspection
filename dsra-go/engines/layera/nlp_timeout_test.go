@@ -37,7 +37,7 @@ func TestSemanticScoreHangTimesOutAndDisables(t *testing.T) {
 	if _, err := c.SemanticScore([]string{"挂起测试"}); err == nil || !strings.Contains(err.Error(), "超时") {
 		t.Fatalf("hung sidecar must degrade with timeout, got: %v", err)
 	}
-	if !c.Disabled {
+	if !c.Disabled.Load() {
 		t.Fatal("client must be disabled after timeout (后续请求直接降级)")
 	}
 }

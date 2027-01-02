@@ -5,6 +5,7 @@ package layera
 
 import (
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -16,6 +17,18 @@ func TestRiskAssessRealModel(t *testing.T) {
 	dir := NLPDefaultModelDir()
 	if dir == "" {
 		t.Skip("模型目录不存在，跳过真模型验证")
+	}
+	// AUD 补强：skip 守卫补权重文件存在性——目录仅有 README/vocab（权重被
+	// gitignore）时此前会走到 sidecar 启动失败而误报。
+	weightsOK := false
+	for _, w := range []string{"model.safetensors", "pytorch_model.bin"} {
+		if _, err := os.Stat(filepath.Join(dir, w)); err == nil {
+			weightsOK = true
+			break
+		}
+	}
+	if !weightsOK {
+		t.Skipf("模型目录 %s 无权重文件（model.safetensors/pytorch_model.bin），跳过真模型验证", dir)
 	}
 	c, err := NewNLPClient(dir)
 	if err != nil {

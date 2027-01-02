@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -34,7 +35,7 @@ type NLPClient struct {
 	closed   bool          // AUD-P1-13：Close 幂等标记
 	ready    bool
 	lastErr  string
-	Disabled bool // 降级标记（启动失败/连续超时后置位）
+	Disabled atomic.Bool // 降级标记（AUD-P2：读写均需原子/持锁）（启动失败/连续超时后置位）
 }
 
 // 请求空闲超时（单次响应等待；挂起无输出时 select 可被定时器打断）。
@@ -137,7 +138,7 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 	for {
 		line, rerr := c.readLine(120 * time.Second)
 		if rerr != nil {
-			c.Disabled = true
+			c.Disabled.Store(true)
 			c.lastErr = "sidecar 启动中退出/超时"
 			_ = cmd.Process.Kill()
 			go func() { _ = cmd.Wait() }() // AUD-P1-13：回收子进程防僵尸
@@ -156,7 +157,7 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 			return c, nil
 		}
 		if !ev.OK && ev.Error != "" {
-			c.Disabled = true
+			c.Disabled.Store(true)
 			c.lastErr = ev.Error
 			_ = cmd.Process.Kill()
 			go func() { _ = cmd.Wait() }() // AUD-P1-13：回收子进程防僵尸
@@ -167,21 +168,21 @@ func NewNLPClient(modelDir string) (*NLPClient, error) {
 
 // SemanticScore 批量语义打分（单请求含全部文本，减少往返）。
 func (c *NLPClient) SemanticScore(texts []string) ([]NLPScore, error) {
-	if c == nil || c.Disabled {
+	if c == nil || c.Disabled.Load() {
 		return nil, fmt.Errorf("NLP 不可用（降级）")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	req, _ := json.Marshal(map[string]any{"op": "semantic_score", "texts": texts})
 	if _, err := c.stdin.Write(append(req, '\n')); err != nil {
-		c.Disabled = true
+		c.Disabled.Store(true)
 		c.lastErr = err.Error()
 		return nil, err
 	}
 	for {
 		line, rerr := c.readLine(nlpIdleSemantic)
 		if rerr != nil {
-			c.Disabled = true
+			c.Disabled.Store(true)
 			c.lastErr = rerr.Error()
 			return nil, fmt.Errorf("语义打分失败: %w", rerr)
 		}
@@ -213,21 +214,21 @@ type RiskAssessment struct {
 
 // RiskAssess 批量风险评定（risk_assess op：风险语义锚点相似度 → 危害/可能性）。
 func (c *NLPClient) RiskAssess(texts []string) ([]RiskAssessment, error) {
-	if c == nil || c.Disabled {
+	if c == nil || c.Disabled.Load() {
 		return nil, fmt.Errorf("NLP 不可用（降级）")
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	req, _ := json.Marshal(map[string]any{"op": "risk_assess", "texts": texts})
 	if _, err := c.stdin.Write(append(req, '\n')); err != nil {
-		c.Disabled = true
+		c.Disabled.Store(true)
 		c.lastErr = err.Error()
 		return nil, err
 	}
 	for {
 		line, rerr := c.readLine(nlpIdleRisk)
 		if rerr != nil {
-			c.Disabled = true
+			c.Disabled.Store(true)
 			c.lastErr = rerr.Error()
 			return nil, fmt.Errorf("风险评定失败: %w", rerr)
 		}
@@ -267,7 +268,7 @@ type SimilarityMatchInput struct {
 
 // SimilarityMatch 动态锚点语义匹配（similarity_match op；NLP 不可用返回 error 由调用方降级）。
 func (c *NLPClient) SimilarityMatch(in SimilarityMatchInput) ([]MatchResult, error) {
-	if c == nil || c.Disabled {
+	if c == nil || c.Disabled.Load() {
 		return nil, fmt.Errorf("NLP 不可用（降级）")
 	}
 	c.mu.Lock()
@@ -275,14 +276,14 @@ func (c *NLPClient) SimilarityMatch(in SimilarityMatchInput) ([]MatchResult, err
 	req, _ := json.Marshal(map[string]any{"op": "similarity_match", "texts": in.Texts,
 		"anchors": in.Anchors, "top_k": in.TopK})
 	if _, err := c.stdin.Write(append(req, byte(10))); err != nil {
-		c.Disabled = true
+		c.Disabled.Store(true)
 		c.lastErr = err.Error()
 		return nil, err
 	}
 	for {
 		line, rerr := c.readLine(nlpIdleMatch)
 		if rerr != nil {
-			c.Disabled = true
+			c.Disabled.Store(true)
 			c.lastErr = rerr.Error()
 			return nil, fmt.Errorf("语义匹配失败: %w", rerr)
 		}

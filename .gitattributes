@@ -1,0 +1,2 @@
+dsra-go/testdata/golden/** -text
+dsra-go/testdata/golden/*.json text eol=lf

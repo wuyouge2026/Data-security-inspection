@@ -100,6 +100,10 @@ func parseNumeric(raw string) (float64, bool) {
 	if err != nil {
 		return 0, false
 	}
+	// AUD-P3：显式拒绝 NaN/±Inf（int() 转换跨平台结果不一致）。
+	if math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
 	return v, true
 }
 

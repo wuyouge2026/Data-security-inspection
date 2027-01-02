@@ -225,6 +225,10 @@ type CleanupResult struct {
 // CleanupOrphanEvidence 清理证据目录孤立文件（超过 N 天且未在库中登记；
 // 对齐 Python cleanup_temp_files 语义），写审计。
 func (s *SystemService) CleanupOrphanEvidence(userID int64, daysOld int, ip string) (*CleanupResult, error) {
+	// AUD-P3：daysOld≤0 时 cutoff 落在未来 → 全目录误删；显式拒绝。
+	if daysOld < 1 {
+		return nil, fmt.Errorf("daysOld 必须 ≥1（当前 %d）", daysOld)
+	}
 	evidenceDir := filepath.Join(filepath.Dir(s.dbPath), "evidence")
 	entries, err := os.ReadDir(evidenceDir)
 	if err != nil {

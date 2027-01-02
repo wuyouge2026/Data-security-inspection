@@ -38,7 +38,7 @@ func TestNLPClientStartFailure(t *testing.T) {
 		c.Close()
 		t.Fatal("nonexistent model should fail")
 	}
-	if c != nil && !c.Disabled && c.lastErr == "" {
+	if c != nil && !c.Disabled.Load() && c.lastErr == "" {
 		t.Errorf("client should record degradation reason")
 	}
 }

@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "node ../scripts/check_bindings.mjs && node ../scripts/check_template_symbols.mjs && vite build"
   },
   "dependencies": {
     "vue": "^3.4.21"

@@ -107,7 +107,9 @@ func (s *RiskService) SaveAIConfig(userID int64, cfg AIConfig, ip string) (AICon
 		}
 	}
 	cfg.UpdatedAt = time.Now().Format("2006-01-02 15:04:05")
-	if strings.TrimSpace(cfg.LLMAPIBase) != "" && !strings.HasPrefix(cfg.LLMAPIBase, "http") {
+	if strings.TrimSpace(cfg.LLMAPIBase) != "" &&
+		!strings.HasPrefix(cfg.LLMAPIBase, "http://") && !strings.HasPrefix(cfg.LLMAPIBase, "https://") {
+		// AUD-P3：精确前缀校验（原 HasPrefix("http") 会放过 httpx:// 等畸形值）
 		return cfg, fmt.Errorf("LLM API 地址须以 http(s):// 开头")
 	}
 	if cfg.LLMTimeoutSec < 0 || cfg.LLMTimeoutSec > 600 {
