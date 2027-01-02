@@ -19,9 +19,7 @@ var gateAllowlist = map[string]string{
 	"Login":                  "登录本身（requireReady）",
 	"OpenFileDialog":         "系统对话框（无业务副作用）",
 	"SaveFileDialog":         "系统对话框（无业务副作用）",
-	"OpenFile":               "系统打开文件（P3 遗留：cmd 元字符面另单跟踪）",
-	"OpenFolder":             "系统打开目录（无业务副作用）",
-	"DatabaseStatus":         "诊断状态展示（P3：吞错另单跟踪）",
+	// AUD-P3：OpenFile/OpenFolder/DatabaseStatus 已补 requireSvc 门禁，移出白名单。
 	"ListEngineSpecs":        "引擎目录（静态清单）",
 	"ListDepthEngines":       "引擎目录（静态清单）",
 	"ListReportTypes":        "报告类型目录（静态清单）",
@@ -29,8 +27,7 @@ var gateAllowlist = map[string]string{
 	"GetToolPolicy":          "工具策略只读展示",
 	"NLPStatus":              "sidecar 状态诊断",
 	"CheckCaptureTool":       "抓包工具探测（只读探测）",
-	"GetThresholds":          "阈值配置读取（非敏感）",
-	"GetLogRetentionDays":    "日志保留天数读取（非敏感）",
+	// AUD-P3：GetThresholds/GetLogRetentionDays 已补 requireSvc 门禁，移出白名单。
 	"CancelLayerBScan":       "取消自己发起的扫描",
 	"Logout":                 "登出（无会话时为无害 no-op，须登录前可调）",
 	"SetLayerBEmitter":       "事件回调注册（非前端绑定）",

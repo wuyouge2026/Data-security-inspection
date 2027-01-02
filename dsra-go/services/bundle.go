@@ -92,6 +92,18 @@ func (s *BundleService) ExportBundle(userID, projectID int64, sources []BundleSo
 	var files []crypto.ZipEntry
 	report := &BundleReport{OutDir: outDir, Files: []string{}, Encrypted: password != ""}
 
+	// AUD-P3：交付源文件总量配额（防误选大目录导致整包入内存 OOM）。
+	const maxBundleTotal = 2 << 30 // 2GB
+	var bundleTotal int64
+	for _, src := range sources {
+		if st, serr := os.Stat(src.Path); serr == nil {
+			bundleTotal += st.Size()
+		}
+	}
+	if bundleTotal > maxBundleTotal {
+		return nil, fmt.Errorf("交付文件总量 %d MB 超过上限 %d MB，请分批导出", bundleTotal>>20, maxBundleTotal>>20)
+	}
+
 	for _, src := range sources {
 		data, err := os.ReadFile(src.Path)
 		if err != nil {

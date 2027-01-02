@@ -150,6 +150,9 @@ func (r *UserRepo) EnsureDefaultAdmin() error {
 			return fmt.Errorf("generate admin password: %w", err)
 		}
 		generated = true
+	} else {
+		// AUD-P3：环境变量设定初始口令时显式告警（部署机环境残留会导致已知口令且无文件提示）。
+		fmt.Fprintln(os.Stderr, "[警告] 使用环境变量 DSRA_INITIAL_ADMIN_PASSWORD 设定初始管理员口令，请确认部署来源可信")
 	}
 	// AUD-P2-08：先写口令文件再建用户——写文件失败时不落库，避免
 	// “用户已存在但随机口令无载体”的永久锁死（下次启动 Count>0 直接跳过）。
@@ -281,13 +284,21 @@ func (r *UserRepo) IsLoginLocked(username string) (bool, string) {
 }
 
 // RecordLoginFailure 登录失败累计；达阈值置 locked_until（5 分钟）。
+// AUD-P3：改单条原子 UPDATE（failed_attempts+1），并发失败计数不再丢失；
+// 计数后回读阈值判定（读窗口极端并发只会多锁一轮，保守安全）。
 func (r *UserRepo) RecordLoginFailure(username string) error {
-	var attempts int
-	err := r.db.QueryRow("SELECT failed_attempts FROM users WHERE username = ?", username).Scan(&attempts)
+	res, err := r.db.Exec(
+		"UPDATE users SET failed_attempts = failed_attempts + 1 WHERE username = ?", username)
 	if err != nil {
 		return err // 用户不存在：忽略累计
 	}
-	attempts++
+	if n, _ := res.RowsAffected(); n == 0 {
+		return nil // 用户不存在：忽略累计
+	}
+	var attempts int
+	if err := r.db.QueryRow("SELECT failed_attempts FROM users WHERE username = ?", username).Scan(&attempts); err != nil {
+		return err
+	}
 	if attempts >= loginLockMaxAttempts {
 		// 绑定 time.Time 而非格式化字符串：locked_until 列声明为 TIMESTAMP，
 		// modernc 驱动会把纯本地格式字符串规范化为「本地墙钟+Z（假 UTC）」

@@ -118,11 +118,16 @@ func (s *ReportService) Assemble(projectID int64) (*ReportData, error) {
 				data.TechCheckResults = append(data.TechCheckResults, tc)
 			}
 		}
+	} else {
+		// AUD-P3：查询失败不再静默——报告数据标注读取失败（交付缺章可感知）。
+		data.EditorNotes["技术核查"] = "⚠️ 技术核查数据读取失败（" + err.Error() + "），本章内容可能不完整"
 	}
 	// 证据导入 findings（仅已确认）
 	efList, err := s.evidenceImports.ListFindings(projectID, 0, "confirmed")
 	if err == nil {
 		data.EvidenceFindings = efList
+	} else {
+		data.EditorNotes["证据导入"] = "⚠️ 证据导入数据读取失败（" + err.Error() + "），本章内容可能不完整"
 	}
 	return data, nil
 }

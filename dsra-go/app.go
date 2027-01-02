@@ -154,13 +154,14 @@ func (a *App) requireOperational() error {
 }
 
 func (a *App) DatabaseStatus() string {
-	if a.svc != nil {
-		var users, items int
-		_ = a.services().DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&users)
-		_ = a.services().DB.QueryRow("SELECT COUNT(*) FROM interview_items").Scan(&items)
-		return fmt.Sprintf("数据库 OK（WAL/单写者）：用户 %d，评估项 %d", users, items)
+	// AUD-P3：用户数属配置面信息，与其他绑定统一登录基线。
+	if err := a.requireSvc(); err != nil {
+		return err.Error()
 	}
-	return "服务未初始化"
+	var users, items int
+	_ = a.services().DB.QueryRow("SELECT COUNT(*) FROM users").Scan(&users)
+	_ = a.services().DB.QueryRow("SELECT COUNT(*) FROM interview_items").Scan(&items)
+	return fmt.Sprintf("数据库 OK（WAL/单写者）：用户 %d，评估项 %d", users, items)
 }
 
 func (a *App) SetLayerBEmitter(fn func(event string, payload any)) {
@@ -1596,8 +1597,23 @@ func (a *App) ListReportHistory(projectID int64) ([]repositories.ReportHistoryRe
 
 func (a *App) appDBPath() string { return filepath.Join("data", "dsra-go.db") }
 
+// openableExt 可用系统默认程序打开的扩展名白名单（AUD-P3：OpenFile 是执行原语，
+// .exe 等默认动作即执行；限定报告/证据类文档）。
+var openableExt = map[string]bool{
+	".docx": true, ".doc": true, ".pdf": true, ".xlsx": true, ".xls": true,
+	".csv": true, ".txt": true, ".json": true, ".md": true, ".html": true, ".htm": true,
+	".png": true, ".jpg": true, ".jpeg": true, ".gif": true,
+}
+
 // OpenFile 用系统默认程序打开文件（报告/证据等）。
 func (a *App) OpenFile(path string) error {
+	// AUD-P3：登录基线 + 扩展名白名单（未登录 JS 可调用的执行原语）。
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
+	if !openableExt[strings.ToLower(filepath.Ext(path))] {
+		return fmt.Errorf("不支持打开该类型文件（%s）：仅限报告/证据类文档", filepath.Ext(path))
+	}
 	if _, err := os.Stat(path); err != nil {
 		return fmt.Errorf("文件不存在: %s", path)
 	}
@@ -1609,6 +1625,10 @@ func (a *App) OpenFile(path string) error {
 
 // OpenFolder 在文件管理器中打开目录。
 func (a *App) OpenFolder(dirPath string) error {
+	// AUD-P3：登录基线（MkdirAll 副作用 + explorer 调用）。
+	if err := a.requireSvc(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dirPath, 0o755); err != nil {
 		return err
 	}
@@ -1705,6 +1725,10 @@ func (a *App) ExportAuditCSV(q AuditQuery, csvPath, ip string) error {
 }
 
 func (a *App) GetThresholds() services.Thresholds {
+	// AUD-P3：登录基线统一。
+	if err := a.requireSvc(); err != nil {
+		return services.Thresholds{High: 15, Medium: 6}
+	}
 	if a.services() == nil {
 		return services.Thresholds{High: 15, Medium: 6}
 	}
@@ -1719,6 +1743,10 @@ func (a *App) SetThresholds(high, medium int, ip string) error {
 }
 
 func (a *App) GetLogRetentionDays() int {
+	// AUD-P3：登录基线统一。
+	if err := a.requireSvc(); err != nil {
+		return 365
+	}
 	if a.services() == nil {
 		return 365
 	}

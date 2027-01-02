@@ -79,10 +79,11 @@ func (s *RiskService) GenerateRiskNarrative(userID, projectID int64, ip string) 
 		if a, ok := amap[r.ID]; ok {
 			lv := strings.TrimSpace(a.RiskLevel)
 			levelCnt[lv]++
-			if a.RiskScore >= 9 {
+			// AUD-P3：高分清单按等级判定（high），与系统可配置阈值口径一致，
+			// 不再硬编码分数（阈值变更后口径漂移）。
+			if lv == "high" {
 				tops = append(tops, topRisk{r.RiskDescription, r.RiskDimension,
-					mapStr2(lv == "high", "高", mapStr2(lv == "medium", "中", "低")),
-					fmt.Sprintf("%.0f", a.RiskScore)})
+					"高", fmt.Sprintf("%.0f", a.RiskScore)})
 			}
 		}
 	}

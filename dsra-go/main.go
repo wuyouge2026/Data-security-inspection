@@ -96,8 +96,14 @@ func main() {
 	// 从 build\bin 启动时相对路径 data\reports、data\dsra-go.db 被写到 exe 旁，
 	// 与 run_go.bat 启动（cwd=仓库根）产生两套数据）。
 	anchorDataDir()
-	// 诊断模式：WebView2 自动打开 DevTools 并开启远程调试（白屏诊断）
+	// 诊断模式：WebView2 自动打开 DevTools 并开启远程调试（白屏诊断）。
+	// AUD-P3：远程调试端口 9222 允许本机任意进程接管 webview（绕过全部前端门禁
+	// 直调绑定）——交付环境须显式设置 DSRA_ALLOW_DEBUGWEB=1 才生效。
 	debugweb := len(os.Args) > 1 && os.Args[1] == "-debugweb"
+	if debugweb && os.Getenv("DSRA_ALLOW_DEBUGWEB") != "1" {
+		fmt.Fprintln(os.Stderr, "[拒绝] -debugweb 需同时设置环境变量 DSRA_ALLOW_DEBUGWEB=1（远程调试端口可被本机进程接管）")
+		debugweb = false
+	}
 	if debugweb {
 		os.Setenv("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS",
 			"--remote-debugging-port=9222")

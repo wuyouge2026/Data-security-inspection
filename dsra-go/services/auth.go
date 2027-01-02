@@ -3,6 +3,7 @@ package services
 import (
 	"errors"
 	"fmt"
+	"os"
 	"sync"
 	"unicode"
 
@@ -38,7 +39,11 @@ func (a *AuditService) Log(userID int64, opType, module, content, result, ip str
 	// 导致 VerifyChain 误报"断裂"（审计证据不可用）。
 	a.logMu.Lock()
 	defer a.logMu.Unlock()
-	_ = a.repo.LogOperation(userID, opType, module, content, result, ip)
+	// AUD-P3：审计写失败不再完全静默——落 stderr（主日志旁路），
+	// 关键安全事件（认证类）的审计丢失至少可见。
+	if err := a.repo.LogOperation(userID, opType, module, content, result, ip); err != nil {
+		fmt.Fprintf(os.Stderr, "[审计写失败] %s/%s: %v\n", opType, module, err)
+	}
 }
 
 // SetAnchorPath 设置审计链外置锚点文件路径（Bootstrap 注入）。
@@ -83,7 +88,9 @@ func (a *AuthService) Login(username, password, ip string) (*models.User, error)
 	if err != nil {
 		_ = a.repo.RecordLoginFailure(username)
 		a.audit.Log(0, "登录", "认证", "用户 "+username+" 尝试登录", "失败：账号或口令错误", ip)
-		return nil, err
+		// AUD-P3：对外统一口径（不存在/禁用/口令错误不可区分，防枚举）；
+		// 内部差异仅保留在审计 detail 中。
+		return nil, errors.New("用户名或密码错误")
 	}
 	_ = a.repo.ClearLoginFailures(username)
 	_ = a.repo.TouchLastLogin(u.ID)

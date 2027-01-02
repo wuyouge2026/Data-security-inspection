@@ -297,8 +297,10 @@ func auditWhere(q QueryLogQuery) (string, []any) {
 		args = append(args, q.OpType)
 	}
 	if q.Keyword != "" {
-		where = append(where, "operation_content LIKE ?")
-		args = append(args, "%"+q.Keyword+"%")
+		// AUD-P3：转义 %/_ 通配符（用户可注入通配符放大全表匹配成本）。
+		kw := strings.NewReplacer("%", "\\%", "_", "\\_").Replace(q.Keyword)
+		where = append(where, "operation_content LIKE ? ESCAPE '\\'")
+		args = append(args, "%"+kw+"%")
 	}
 	return strings.Join(where, " AND "), args
 }
