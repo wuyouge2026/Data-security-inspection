@@ -1830,12 +1830,23 @@ type AuditQuery struct {
 	PageSize int    `json:"page_size"`
 }
 
-func (a *App) ListAuditLogs(q AuditQuery) ([]*models.OperationLog, int, error) {
+// AuditLogPage 审计日志分页结果（AUD-P1-05：Wails 绑定输出必须 ≤2，
+// 三返回值会被 BoundMethod.Call 丢弃为 null）。
+type AuditLogPage struct {
+	Logs  []*models.OperationLog `json:"logs"`
+	Total int                    `json:"total"`
+}
+
+func (a *App) ListAuditLogs(q AuditQuery) (*AuditLogPage, error) {
 	if err := a.requireAdmin(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return a.svc.Audits.Query(repositories.QueryLogQuery{
+	logs, total, err := a.svc.Audits.Query(repositories.QueryLogQuery{
 		UserID: q.UserID, OpType: q.OpType, Keyword: q.Keyword,
 		Page: q.Page, PageSize: q.PageSize,
 	})
+	if err != nil {
+		return nil, err
+	}
+	return &AuditLogPage{Logs: logs, Total: total}, nil
 }

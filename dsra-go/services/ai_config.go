@@ -94,11 +94,13 @@ func LoadAIConfig() AIConfig {
 // GetAIConfig 返回的 llm_api_key 为掩码 "***"；前端原样回传时在此保留原值，
 // 避免脱敏回写覆盖真实 key（配套 P2 修复）。
 func (s *RiskService) SaveAIConfig(userID int64, cfg AIConfig, ip string) (AIConfig, error) {
-	aiConfigMu.Lock()
-	defer aiConfigMu.Unlock()
+	// AUD-P0-1：掩码解析必须在加锁前完成（LoadAIConfig 内部加同一把非重入锁，
+	// 锁内调用会确定性自死锁）。
 	if cfg.LLMAPIKey == "***" {
 		cfg.LLMAPIKey = LoadAIConfig().LLMAPIKey
 	}
+	aiConfigMu.Lock()
+	defer aiConfigMu.Unlock()
 	if cfg.NLPModelDir != "" {
 		if st, err := os.Stat(cfg.NLPModelDir); err != nil || !st.IsDir() {
 			return cfg, fmt.Errorf("模型目录不存在: %s", cfg.NLPModelDir)

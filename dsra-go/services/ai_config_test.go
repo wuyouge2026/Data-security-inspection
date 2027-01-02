@@ -6,10 +6,36 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"dsra-go/models"
 	"dsra-go/engines/llm"
 )
+
+// AUD-P0-1：掩码 "***" 回传不得触发 aiConfigMu 重入死锁。
+func TestSaveAIConfigMaskedKeyDoesNotDeadlock(t *testing.T) {
+	svc := newBundleTestServices(t)
+	admin := loginAdmin(t, svc)
+	done := make(chan AIConfig, 1)
+	go func() {
+		cfg, err := svc.Risks.SaveAIConfig(admin.ID, AIConfig{
+			NLPSmartEnabled: true,
+			LLMAPIBase:      "https://api.example.com/v1",
+			LLMEnabled:      true,
+			LLMTimeoutSec:   30,
+			LLMAPIKey:       "***", // GetAIConfig 掩码回传形态
+		}, "")
+		if err != nil {
+			t.Errorf("SaveAIConfig: %v", err)
+		}
+		done <- cfg
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SaveAIConfig 掩码回传死锁（AUD-P0-1）")
+	}
+}
 
 func TestAIConfigRoundtripAndSwitch(t *testing.T) {
 	t.Setenv("DSRA_NLP_SKIP_REAL", "1")

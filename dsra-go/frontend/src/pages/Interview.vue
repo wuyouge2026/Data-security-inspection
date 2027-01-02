@@ -142,7 +142,7 @@ async function uploadEvidence(row) {
   try {
     const path = await api.openFileDialog();
     if (!path) return;
-    await api.addEvidence(rec.id, path);
+    await api.addEvidence(store.projectId, rec.id, path);
     msg.value = "佐证材料已加密上传（" + row.code + "）";
     const evs = await api.listEvidence(rec.id);
     evidenceCounts.value[rec.id] = (evs || []).length;

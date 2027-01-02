@@ -63,7 +63,7 @@ var likelihoodKeywordRules = []struct {
 // 因此评分仅作用于陈述部分；旧版短描述无标记则全文参与（行为不变）。
 func statementPart(desc string) string {
 	for _, m := range []string{"影响层面：", "影响层面:", "各层面存在如下风险", "各层面"} {
-		if i := strings.Index(desc, m); i > 0 {
+		if i := strings.Index(desc, m); i >= 0 {
 			return desc[:i]
 		}
 	}

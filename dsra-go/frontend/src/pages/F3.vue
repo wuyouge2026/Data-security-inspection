@@ -44,6 +44,57 @@ async function kevToDrafts() {
   }
 }
 
+// KEV/CNVD 离线导入 + NVD 在线同步（AUD-P1-04：接线模板已有入口）
+const cnvdBusy = ref(false);
+const syncBusy = ref(false);
+const syncProducts = ref("");
+const syncReport = ref(null);
+
+async function importKEVFile() {
+  msg.value = err.value = "";
+  kevBusy.value = true;
+  try {
+    const path = await api.openFileDialog();
+    if (!path) return;
+    const n = await api.importKEV(path);
+    msg.value = `KEV 导入完成：${n} 条`;
+    await refresh();
+  } catch (e) {
+    err.value = e.message;
+  } finally {
+    kevBusy.value = false;
+  }
+}
+
+async function importCNVDFile() {
+  msg.value = err.value = "";
+  cnvdBusy.value = true;
+  try {
+    const path = await api.openFileDialog();
+    if (!path) return;
+    const n = await api.importCNVD(path);
+    msg.value = `CNVD 导入完成：${n} 条`;
+  } catch (e) {
+    err.value = e.message;
+  } finally {
+    cnvdBusy.value = false;
+  }
+}
+
+async function doSyncOnline() {
+  msg.value = err.value = "";
+  if (!syncProducts.value) { err.value = "请输入产品关键字（如 mysql:8.0.32, nginx:1.24）"; return; }
+  syncBusy.value = true;
+  try {
+    syncReport.value = await api.syncNVDOnline(syncProducts.value);
+    await refresh();
+  } catch (e) {
+    err.value = e.message;
+  } finally {
+    syncBusy.value = false;
+  }
+}
+
 async function refresh() {
   err.value = msg.value = "";
   try {
@@ -63,7 +114,7 @@ async function importNVD() {
     const path = await api.openFileDialog();
     if (!path) return;
     nvdPath.value = path;
-    const n = await api.importNVD(store.user.id, path);
+    const n = await api.importNVD(path);
     msg.value = `NVD 离线导入完成：${n} 条 CVE`;
     nvdCount.value = await api.nvdCount();
   } catch (e) {
@@ -91,7 +142,7 @@ async function runWebScan() {
   }
   webBusy.value = true;
   try {
-    webFindings.value = await api.runWebVulnScan(store.user.id, store.projectId, webURL.value, webScope.value);
+    webFindings.value = await api.runWebVulnScan(store.projectId, webURL.value, webScope.value);
     msg.value = `Web 探测完成：${webFindings.value.length} 项判定已入库为证据草稿（待复核）`;
   } catch (e) {
     err.value = e.message;

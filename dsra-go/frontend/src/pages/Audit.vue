@@ -33,8 +33,8 @@ async function load() {
       user_id: 0, op_type: opType.value, keyword: keyword.value,
       page: page.value, page_size: pageSize,
     });
-    logs.value = res[0] || res.list || res;
-    total.value = typeof res[1] === "number" ? res[1] : res.total || 0;
+logs.value = (res && res.logs) || [];
+total.value = (res && typeof res.total === "number" && res.total) || 0;
   } catch (e) {
     err.value = e.message;
   }
