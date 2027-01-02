@@ -160,6 +160,27 @@ type NVDKeywordHit struct {
 }
 
 // ListByKeyword 按 cve_id / description 关键字检索（LIKE，大小写不敏感）。
+// ListKEV 返回 KEV（在野利用）且带 CPE 配置的记录（AUD-P2-09：草稿生成专用——
+// 全量字典序取前 N 会把 2021+ 的 KEV 截断在时代记录里）。
+func (r *NVDRepo) ListKEV(limit int) ([]NVDKeywordHit, error) {
+	rows, err := r.db.Query(
+		"SELECT cve_id, COALESCE(description,''), COALESCE(published,''), COALESCE(kev,0) "+
+			"FROM nvd_cves WHERE kev = 1 AND cpe_json != '[]' ORDER BY cve_id DESC LIMIT ?", limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []NVDKeywordHit{}
+	for rows.Next() {
+		var h NVDKeywordHit
+		if err := rows.Scan(&h.CVEID, &h.Description, &h.Published, &h.KEV); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
+
 func (r *NVDRepo) ListByKeyword(keyword string, limit int) ([]NVDKeywordHit, error) {
 	pattern := "%" + strings.ToLower(keyword) + "%"
 	rows, err := r.db.Query(

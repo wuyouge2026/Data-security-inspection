@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"runtime/debug"
 	"sync"
+	"time"
 )
 
 // TaskState 任务状态
@@ -119,28 +120,39 @@ func (o *Orchestrator) Submit(id string, fn TaskFn, emit func(Event)) error {
 			}
 			return
 		}
+		// AUD-P2-11：任务忽略 ctx 正常返回 nil 时，若已被取消则终态按取消处理
+		// （避免前端看到“完成”而非“取消”）。
+		if ctx.Err() != nil {
+			o.finish(t, TaskCanceled, context.Canceled.Error())
+			return
+		}
 		o.finish(t, TaskDone, "")
 	}()
 	return nil
 }
 
-// safeRun panic 隔离：引擎崩溃转化为任务失败而非拖垮进程。
+// safeRun panic 隔离：引擎崩溃转化为任务失败而非拖垮进程；
+// AUD-P2-11：recover 范围扩到 progress/emit 回调（第三方 emit panic 击穿任务 goroutine）。
 func (o *Orchestrator) safeRun(ctx context.Context, id string, fn TaskFn, progress func(int, string)) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			err = fmt.Errorf("task %q panic: %v\n%s", id, r, debug.Stack())
 		}
 	}()
-	return fn(ctx, progress)
+	return fn(ctx, func(percent int, message string) {
+		defer func() { _ = recover() }() // AUD-P2-11：progress 回调 panic 不击穿任务 goroutine
+		progress(percent, message)
+	})
 }
 
-// finish 清理任务并发布终态。
+// finish 清理任务并发布终态（emit panic 隔离，AUD-P2-11）。
 func (o *Orchestrator) finish(t *task, state TaskState, errMsg string) {
 	o.mu.Lock()
 	delete(o.tasks, t.id)
 	o.mu.Unlock()
 	t.cancel()
 	if t.emit != nil {
+		defer func() { _ = recover() }()
 		t.emit(Event{TaskID: t.id, State: state, Error: errMsg})
 	}
 }
@@ -157,7 +169,7 @@ func (o *Orchestrator) Cancel(id string) bool {
 	return true
 }
 
-// Close 关闭编排器（等待运行中任务结束后返回）。
+// Close 关闭编排器（等待运行中任务结束，超时宽限后返回不挂死；AUD-P2-11）。
 func (o *Orchestrator) Close() {
 	o.mu.Lock()
 	if o.closed {
@@ -173,5 +185,14 @@ func (o *Orchestrator) Close() {
 		o.tasks[id].cancel()
 	}
 	o.mu.Unlock()
-	o.wg.Wait()
+	done := make(chan struct{})
+	go func() {
+		o.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		// 宽限期超时：放弃等待（任务 goroutine 自行结束后由 finish 兜底）
+	}
 }

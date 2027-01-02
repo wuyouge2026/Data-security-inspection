@@ -91,10 +91,16 @@ func (r *AuditRepo) LogOperation(userID int64, opType, module, content, result, 
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("insert operation log: commit: %w", err)
 	}
-	// 外置锚点同步（best-effort，失败不影响日志写入）
+	// 外置锚点同步（best-effort，失败不影响日志写入）；
+	// AUD-P2：写失败时落 .stale 标记——VerifyChain 据此区分“锚点陈旧（写失败）”
+	// 与“整链被重写伪造”，避免可用性故障呈现为完整性告警。
 	if r.anchorPath != "" {
 		if merr := os.MkdirAll(filepath.Dir(r.anchorPath), 0o700); merr == nil {
-			_ = os.WriteFile(r.anchorPath, []byte(selfHash), 0o600)
+			if werr := os.WriteFile(r.anchorPath, []byte(selfHash), 0o600); werr != nil {
+				_ = os.WriteFile(r.anchorPath+".stale", []byte(time.Now().Format(time.RFC3339)), 0o600)
+			} else {
+				_ = os.Remove(r.anchorPath + ".stale")
+			}
 		}
 	}
 	return nil
@@ -202,13 +208,22 @@ func (r *AuditRepo) VerifyChain() (*AuditChainVerifyResult, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	// 外置锚点比对：库内最新 self_hash 与库外锚点文件不符 → 整链可能被重写伪造
+	// 外置锚点比对：库内最新 self_hash 与库外锚点文件不符 → 整链可能被重写伪造；
+	// AUD-P2：锚点旁存在 .stale 标记时降级为“锚点陈旧”提示（写失败≠链被重写）。
 	if r.anchorPath != "" {
+		stale := false
+		if _, serr := os.Stat(r.anchorPath + ".stale"); serr == nil {
+			stale = true
+		}
 		if ab, aerr := os.ReadFile(r.anchorPath); aerr == nil {
 			anchor := strings.TrimSpace(string(ab))
 			if anchor != "" && anchor != last {
-				res.OK = false
-				res.Errors = append(res.Errors, "外置锚点与库内最新哈希不一致（可能整链被重写伪造）")
+				if stale {
+					res.Errors = append(res.Errors, "外置锚点陈旧（锚点同步曾失败），与库内最新哈希不一致——非整链重写证据")
+				} else {
+					res.OK = false
+					res.Errors = append(res.Errors, "外置锚点与库内最新哈希不一致（可能整链被重写伪造）")
+				}
 			}
 		}
 	}

@@ -18,10 +18,12 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"path/filepath"
+	"regexp"
+	"strings"
 
 	"hash/crc32"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -125,6 +127,13 @@ func CreateEncryptedZip(entries []ZipEntry, zipPath, password string, arcPrefix 
 		arc := e.Arc
 		if arc == "" {
 			arc = filepath.Base(e.Src)
+		}
+		// AUD-P2-07：归一化归档名——拒绝绝对路径/盘符/.. 段（防 zip-slip，
+		// 风险落在解压方机器上）。
+		arc = strings.ReplaceAll(arc, "\\", "/")
+		if filepath.IsAbs(e.Arc) || strings.HasPrefix(arc, "/") ||
+			strings.Contains(arc, "../") || regexp.MustCompile(`^[A-Za-z]:`).MatchString(arc) {
+			return fmt.Errorf("归档名非法（防 zip-slip）：%q", e.Arc)
 		}
 		raw, err := os.ReadFile(e.Src)
 		if err != nil {

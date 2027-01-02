@@ -147,6 +147,16 @@ func parseGeoipEntries(blocksPath, regionsPath string) ([]geoipEntry, error) {
 
 // ImportCSV 导入 GeoIP CSV → rules/geoip_cidrs.json（outPath 为空时由调用方指定默认 rules 目录）。
 func (s *GeoipService) ImportCSV(userID int64, blocksPath, regionsPath, outPath, ip string) (int, error) {
+	// AUD-P2：GeoLite2 正版文件即数百 MB——加输入上限防内存峰值失控
+	//（regionsPath 为可选输入：空路径跳过限额检查，保持既有语义）。
+	if err := errIfFileTooLarge(blocksPath, 200<<20, "GeoIP blocks CSV"); err != nil {
+		return 0, err
+	}
+	if regionsPath != "" {
+		if err := errIfFileTooLarge(regionsPath, 50<<20, "GeoIP regions CSV"); err != nil {
+			return 0, err
+		}
+	}
 	entries, err := parseGeoipEntries(blocksPath, regionsPath)
 	if err != nil {
 		return 0, err

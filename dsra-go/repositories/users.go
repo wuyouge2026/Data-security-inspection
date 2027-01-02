@@ -151,15 +151,21 @@ func (r *UserRepo) EnsureDefaultAdmin() error {
 		}
 		generated = true
 	}
-	if _, err := r.CreateWithMustChange("admin", password, "admin", true); err != nil {
-		return err
-	}
+	// AUD-P2-08：先写口令文件再建用户——写文件失败时不落库，避免
+	// “用户已存在但随机口令无载体”的永久锁死（下次启动 Count>0 直接跳过）。
 	if generated {
 		if werr := os.WriteFile(filepath.Join("data", "initial_admin_password.txt"),
 			[]byte("初始管理员密码（首次登录后请立即修改并删除本文件）\nadmin: "+password+"\n"),
 			0o600); werr != nil {
-			return fmt.Errorf("写入初始口令文件失败: %w", werr)
+			return fmt.Errorf("写入初始口令文件失败（未创建管理员，可重试启动）: %w", werr)
 		}
+	}
+	if _, err := r.CreateWithMustChange("admin", password, "admin", true); err != nil {
+		if generated {
+			// 建用户失败：回滚口令文件，不留残留凭据载体
+			_ = os.Remove(filepath.Join("data", "initial_admin_password.txt"))
+		}
+		return err
 	}
 	return nil
 }

@@ -74,6 +74,9 @@ var monthNames = map[string]int{
 // ASN.1 TLV 简版解析（DER）
 // ---------------------------------------------------------------------------
 
+// maxDERLength 单个 DER 对象合理上限（AUD-P2-02：长度域溢出钳制）。
+const maxDERLength = 16 << 20 // 16MB
+
 // readTLV 读取单个 TLV：返回 (tag, content, nextOffset)；失败返回 error。
 func readTLV(data []byte, offset int) (byte, []byte, int, error) {
 	if offset+2 > len(data) {
@@ -90,6 +93,11 @@ func readTLV(data []byte, offset int) (byte, []byte, int, error) {
 		}
 		for i := 0; i < n; i++ {
 			length = length<<8 | int(data[offset+2+i])
+			// AUD-P2-02：多字节长度域累积溢出（如 9 字节 0xFF 回绕为负）会绕过
+			// 下面的越界检查触发切片 panic——加单侧上限错制。
+			if length > maxDERLength || length < 0 {
+				return 0, nil, 0, fmt.Errorf("DER 长度域异常（疑似恶意构造）")
+			}
 		}
 		contentStart = offset + 2 + n
 	} else {

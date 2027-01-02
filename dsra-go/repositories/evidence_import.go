@@ -204,6 +204,18 @@ func (r *EvidenceImportRepo) SetFindingReview(id int64, status string, reviewedB
 }
 
 // LinkRisk 将确认后的 finding 关联到生成的风险记录（溯源锚点）。
+// UnlinkRisk 解除 finding 与风险的关联（AUD-P2-10：确认链回滚用）。
+func (r *EvidenceImportRepo) UnlinkRisk(findingID int64) error {
+	_, err := r.db.Exec("UPDATE evidence_findings SET risk_id = NULL WHERE id = ?", findingID)
+	return err
+}
+
+// DeleteRisk 删除风险记录（AUD-P2-10：确认链回滚用；新风险无子表数据，可安全物理删除）。
+func (r *RiskRepo) DeleteRisk(id int64) error {
+	_, err := r.db.Exec("DELETE FROM risks WHERE id = ?", id)
+	return err
+}
+
 func (r *EvidenceImportRepo) LinkRisk(findingID, riskID int64) error {
 	_, err := r.db.Exec(
 		"UPDATE evidence_findings SET risk_id = ? WHERE id = ?", riskID, findingID)

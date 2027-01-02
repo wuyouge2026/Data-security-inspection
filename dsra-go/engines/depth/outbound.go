@@ -13,6 +13,7 @@ package depth
 import (
 	"encoding/csv"
 	"encoding/json"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -187,8 +188,17 @@ func ClassifyIP(ipStr string, geo []geoEntry) IPClassifyResult {
 	return IPClassifyResult{IP: ipStr, Region: "unknown", Org: "未收录（建议导入完整 GeoIP 或出口清单）"}
 }
 
+// maxConnLogBytes 连接日志输入上限（AUD-P2：与 fs_guard 深度输入口径一致；
+// engines 包不引 services，故本地常量）。
+const maxConnLogBytes = 100 << 20
+
 // LoadConnections 读取连接日志（.json/.jsonl/其余按 CSV），字段别名归一。
 func LoadConnections(path string) ([]connRow, error) {
+	if st, serr := os.Stat(path); serr != nil {
+		return nil, serr
+	} else if st.Size() > maxConnLogBytes {
+		return nil, fmt.Errorf("连接日志文件过大（%d MB，上限 %d MB）", st.Size()>>20, maxConnLogBytes>>20)
+	}
 	ext := strings.ToLower(filepath.Ext(path))
 	switch ext {
 	case ".json", ".jsonl":

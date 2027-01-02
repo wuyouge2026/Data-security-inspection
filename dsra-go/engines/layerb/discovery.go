@@ -17,6 +17,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"dsra-go/engines"
@@ -230,8 +231,14 @@ func (e *DiscoveryEngine) Run(ctx engines.RunContext) (*engines.EngineResult, er
 	if levelSpec == "" {
 		probeLevel = NormalizeProbeLevel(e.ProbeLevel)
 	}
-	res, err := DiscoverDeep(context.Background(), hosts, ports, nil, e.Concurrency,
+	// AUD-P2-12：桥接运行上下文（原先 Background 使深度扫描不可取消）+ 进度回调互斥。
+	runCtx, runCancel := ctx2BG(ctx)
+	defer runCancel()
+	var progMu sync.Mutex
+	res, err := DiscoverDeep(runCtx, hosts, ports, nil, e.Concurrency,
 		DefaultDialTimeout, func(done, total int) {
+			progMu.Lock()
+			defer progMu.Unlock()
 			if ctx.Progress != nil {
 				ctx.Progress(done*100/maxInt(total, 1), fmt.Sprintf("%d/%d", done, total))
 			}

@@ -78,6 +78,10 @@ type ImportResult struct {
 
 // ImportFile 解析并导入证据交换 JSON（写审计；原始 JSON 加密留存）。
 func (s *EvidenceImportService) ImportFile(userID, projectID int64, jsonPath, ip string) (*ImportResult, error) {
+	// AUD-P2-05：与其他导入入口统一的内存防护（500MB 上限）。
+	if err := errIfFileTooLarge(jsonPath, MaxEvidenceBytes, "证据 JSON"); err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(jsonPath)
 	if err != nil {
 		return nil, fmt.Errorf("读取证据文件失败: %w", err)
@@ -267,12 +271,23 @@ func (s *EvidenceImportService) ReviewFinding(userID int64, findingID int64, sta
 			}
 			created = risk
 			created.ID = riskID
+			// AUD-P2-10：任一后续步骤失败即回滚已建风险/解除关联，
+			// 避免复核重试产生重复风险。
 			if err := s.repo.LinkRisk(f.ID, riskID); err != nil {
-				return nil, err
+				if derr := s.risks.DeleteRisk(riskID); derr != nil {
+					return nil, fmt.Errorf("关联 finding 失败（%v），且回滚已建风险 %d 也失败（%v），请手工清理", err, riskID, derr)
+				}
+				return nil, fmt.Errorf("关联 finding 失败（已回滚已建风险）: %w", err)
 			}
 		}
 		if err := s.repo.SetFindingReview(f.ID, "confirmed", userID); err != nil {
-			return nil, err
+			if created != nil {
+				_ = s.repo.UnlinkRisk(f.ID)
+				if derr := s.risks.DeleteRisk(created.ID); derr != nil {
+					return nil, fmt.Errorf("更新复核状态失败（%v），且回滚已建风险 %d 也失败（%v），请手工清理", err, created.ID, derr)
+				}
+			}
+			return nil, fmt.Errorf("更新复核状态失败（已回滚本次确认）: %w", err)
 		}
 		if created != nil {
 			s.audit.Log(userID, "复核", "证据导入",

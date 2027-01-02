@@ -13,6 +13,7 @@
 package layera
 
 import (
+	"archive/zip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -603,7 +604,7 @@ func ScanFileWithNLP(filePath, rulesDir string, nlp *NLPClient) (*ScanResult, er
 // testdata/irrelevant 锚点高分 → ml_suspect 标记（疑似测试数据，降噪）；
 // 其余敏感锚点高分 → ml_label 语义归类确认。
 func applyNLP(res *ScanResult, scanners []*patternScanner, nlp *NLPClient) {
-	if nlp == nil || nlp.Disabled {
+	if nlp == nil || nlp.Disabled.Load() {
 		return
 	}
 	for i, sc := range scanners {
@@ -796,10 +797,35 @@ func scanTextStream(filePath string, scanners []*patternScanner) error {
 	return nil
 }
 
+// maxXlsxUncompressed XLSX 解压后总量上限（AUD-P2-03：防 zip 炸弹——压缩体积
+// 上限无法约束膨胀比，5MB 压缩包可膨胀数十 GB）。
+const maxXlsxUncompressed = 2 << 30 // 2GB
+
+// precheckXlsx 预检 zip 条目解压尺寸总和（超过上限拒绝解析）。
+func precheckXlsx(path string) error {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = zr.Close() }()
+	total := int64(0)
+	for _, f := range zr.File {
+		total += int64(f.UncompressedSize64)
+		if total > maxXlsxUncompressed {
+			return fmt.Errorf("xlsx 解压后体积超限（≥%d MB），疑似 zip 炸弹，拒绝解析", total>>20)
+		}
+	}
+	return nil
+}
+
 // scanXlsxStream Excel 样本流式扫描（excelize StreamReader 对齐 Python openpyxl
 // read_only 语义：逐 sheet 逐行取单元格文本，行号按工作表内行计数喂入扫描器；
 // 解析失败向上返回，由调用方统一降级为 error finding）。
 func scanXlsxStream(filePath string, scanners []*patternScanner) error {
+	// AUD-P2-03：解析前预检解压尺寸。
+	if err := precheckXlsx(filePath); err != nil {
+		return err
+	}
 	f, err := excelize.OpenFile(filePath)
 	if err != nil {
 		return err

@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -33,7 +34,7 @@ type LLMClient struct {
 	done     chan struct{} // Close 时关闭，解除 reader 阻塞
 	ready    bool
 	lastErr  string
-	Disabled bool
+	Disabled atomic.Bool // 降级标记（AUD-P2：读写均需原子/持锁）
 	APIBase  string
 	Model    string
 	TimeoutSec int // 对话超时秒数（可配置，AI 增强页）
@@ -130,7 +131,7 @@ func NewLLMClient(apiBase, model, apiKey string, timeoutSec int) (*LLMClient, er
 	for {
 		line, rerr := c.readLine(time.Duration(timeoutSec) * time.Second)
 		if rerr != nil {
-			c.Disabled = true
+			c.Disabled.Store(true)
 			c.lastErr = "sidecar 启动退出/超时"
 			_ = cmd.Process.Kill()
 			return c, fmt.Errorf("LLM sidecar 启动失败（%v）", rerr)
@@ -148,7 +149,7 @@ func NewLLMClient(apiBase, model, apiKey string, timeoutSec int) (*LLMClient, er
 			return c, nil
 		}
 		if ev.Error != "" {
-			c.Disabled = true
+			c.Disabled.Store(true)
 			c.lastErr = ev.Error
 			return c, fmt.Errorf("LLM sidecar 加载失败: %s", ev.Error)
 		}
@@ -174,7 +175,7 @@ func (c *LLMClient) readLine(timeout time.Duration) (string, error) {
 
 // Chat 单轮对话（system 可空）。失败返回 error（调用方降级）。
 func (c *LLMClient) Chat(system, prompt string, maxTokens int) (string, error) {
-	if c == nil || c.Disabled {
+	if c == nil || c.Disabled.Load() {
 		return "", fmt.Errorf("LLM 不可用（降级）")
 	}
 	if maxTokens <= 0 {
@@ -187,14 +188,14 @@ func (c *LLMClient) Chat(system, prompt string, maxTokens int) (string, error) {
 		"temperature": 0.3,
 	})
 	if _, err := c.stdin.Write(append(req, '\n')); err != nil {
-		c.Disabled = true
+		c.Disabled.Store(true)
 		c.lastErr = err.Error()
 		return "", err
 	}
 	for {
 		line, rerr := c.readLine(time.Duration(c.TimeoutSec) * time.Second)
 		if rerr != nil {
-			c.Disabled = true
+			c.Disabled.Store(true)
 			c.lastErr = rerr.Error()
 			return "", fmt.Errorf("LLM chat 失败: %w", rerr)
 		}

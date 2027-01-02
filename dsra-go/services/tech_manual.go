@@ -240,6 +240,10 @@ func (s *TechCheckService) SaveManualChecklist(userID, resultID int64, itemsJSON
 	if !strings.HasPrefix(rec.CheckType, "manual_") {
 		return nil, fmt.Errorf("结果 %d 不是现场核查清单", resultID)
 	}
+	// AUD-P2-12：复核状态机保护——confirmed 结果不可被静默改写（须先驳回）。
+	if rec.ReviewStatus == "confirmed" {
+		return nil, fmt.Errorf("结果 %d 已复核确认，不可改写；请先驳回后再修改", resultID)
+	}
 	// verdict 中文 → 引擎枚举映射
 	m := map[string]string{"符合": "pass", "部分符合": "partial", "不符合": "fail", "不适用": "not_applicable",
 		"pass": "pass", "partial": "partial", "fail": "fail", "not_applicable": "not_applicable"}

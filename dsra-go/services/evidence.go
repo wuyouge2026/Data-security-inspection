@@ -72,9 +72,10 @@ func (s *EvidenceService) AddEvidence(userID int64, projectID, resultID int64,
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
 	}
-	// 落盘文件名：随机前缀 + 原始文件名（避免目录遍历与覆盖）
+	// 落盘文件名：项目+结果ID+纳秒时间戳+原始文件名（AUD-P2-07：秒级时间戳
+	// 同秒同名会互相覆盖，改纳秒精度并携带 resultID 隔离）
 	base := filepath.Base(srcPath)
-	dst := filepath.Join(dir, fmt.Sprintf("ev%d_%d_%s", projectID, timeNowUnix(), sanitizeName(base)))
+	dst := filepath.Join(dir, fmt.Sprintf("ev%d_%d_%d_%s", projectID, resultID, timeNowUnixNano(), sanitizeName(base)))
 	k, err := s.dataKey()
 	if err != nil {
 		return nil, err
@@ -229,6 +230,9 @@ func (s *TechCheckService) Delete(userID int64, id, projectID int64, ip string) 
 }
 
 func timeNowUnix() int64 { return time.Now().Unix() }
+
+// timeNowUnixNano 纳秒精度（AUD-P2-07：同秒同名证据防覆盖）。
+func timeNowUnixNano() int64 { return time.Now().UnixNano() }
 
 // rulesDirFor 规则目录解析（与 layera.rulesDirEnv 同语义）。
 func rulesDirFor() string {

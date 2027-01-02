@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 
 	"dsra-go/engines/layera"
 	"dsra-go/repositories"
@@ -32,6 +33,7 @@ type SchedulerService struct {
 	batch       *BatchService
 	audit       *AuditService
 	rulesDirFn  func() string
+	runMu       sync.Mutex // AUD-P2-16：RunDueJobs 互斥（防仪表盘并发重复执行到期任务）
 }
 
 func (s *SchedulerService) rulesDir() string {
@@ -102,6 +104,8 @@ func (s *SchedulerService) Delete(userID, id int64, ip string) error {
 
 // RunDueJobs 到期任务串行执行（惰性：由前端仪表盘/启动时调用；写审计）。
 func (s *SchedulerService) RunDueJobs(userID int64, ip string) ([]map[string]any, error) {
+	s.runMu.Lock()
+	defer s.runMu.Unlock()
 	due, err := s.repo.DueJobs()
 	if err != nil {
 		return nil, err

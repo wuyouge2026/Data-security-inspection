@@ -192,6 +192,10 @@ type cnvdVuln struct {
 //	JSON：{"vulns": [{"id","description","published","cvss","cpes":[...]}]}（vulns 可为顶层数组）
 //	CSV ：表头 id,description,published,cpes（cpes 用 | 分隔，UTF-8 BOM 兼容）
 func parseCNVDFile(path string) ([]cnvdVuln, error) {
+	// AUD-P2：与 JSON 分支一致的输入限额（100MB）。
+	if err := errIfFileTooLarge(path, MaxVulnImportBytes, "CNVD CSV"); err != nil {
+		return nil, err
+	}
 	if strings.EqualFold(filepath.Ext(path), ".csv") {
 		f, err := os.Open(path)
 		if err != nil {
@@ -461,7 +465,9 @@ func (s *NVDService) NVDToDrafts(userID, projectID int64, ip string) (int, error
 	if s.riskRepo == nil {
 		return 0, fmt.Errorf("riskRepo 未注入")
 	}
-	rows, err := s.repo.ListByKeyword("", 5000)
+	// AUD-P2-09：改用 KEV 专用查询（kev=1 且带 CPE 配置，新→旧），
+	// 消除全量字典序取前 5000 的时代截断。
+	rows, err := s.repo.ListKEV(5000)
 	if err != nil {
 		return 0, err
 	}

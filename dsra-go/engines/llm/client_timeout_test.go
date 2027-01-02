@@ -28,7 +28,7 @@ func TestLLMChatHangTimesOutAndDisables(t *testing.T) {
 	if _, err := c.Chat("system", "prompt", 64); err == nil || !strings.Contains(err.Error(), "超时") {
 		t.Fatalf("hung sidecar must degrade with timeout, got: %v", err)
 	}
-	if !c.Disabled {
+	if !c.Disabled.Load() {
 		t.Fatal("client must be disabled after timeout")
 	}
 }

@@ -87,12 +87,16 @@ func (e *WebVulnEngine) Run(ctx engines.RunContext) (*engines.EngineResult, erro
 	findings := []webProbeFinding{}
 	requests := 0
 
+	// AUD-P2-11：取消桥接每 Run 一次（原先每请求桥接一次泄漏 goroutine）。
+	runCtx, runCancel := ctx2BG(ctx)
+	defer runCancel()
+
 	doGet := func(rawurl string) (int, http.Header, string, error) {
 		if requests >= maxReq {
 			return 0, nil, "", fmt.Errorf("请求上限 %d 已达到", maxReq)
 		}
 		requests++
-		req, rerr := http.NewRequestWithContext(ctx2BG(ctx), "GET", rawurl, nil)
+		req, rerr := http.NewRequestWithContext(runCtx, "GET", rawurl, nil)
 		if rerr != nil {
 			return 0, nil, "", rerr
 		}
@@ -224,11 +228,12 @@ func (e *WebVulnEngine) Run(ctx engines.RunContext) (*engines.EngineResult, erro
 	return &engines.EngineResult{EngineID: e.Spec().ID, Version: e.Spec().Version, Findings: out}, nil
 }
 
-// ctx2BG 将引擎运行上下文转换为 context（取消信号桥接）。
-func ctx2BG(ctx engines.RunContext) context.Context {
+// ctx2BG 将引擎运行上下文转换为 context（取消信号桥接）；
+// AUD-P2-11：返回 cancel 由调用方 defer 调用，桥接 goroutine 随 Run 结束退出。
+func ctx2BG(ctx engines.RunContext) (context.Context, context.CancelFunc) {
 	bg := context.Background()
 	if ctx.Cancel == nil {
-		return bg
+		return bg, func() {}
 	}
 	c, cancelFn := context.WithCancel(bg)
 	go func() {
@@ -238,5 +243,5 @@ func ctx2BG(ctx engines.RunContext) context.Context {
 		case <-c.Done():
 		}
 	}()
-	return c
+	return c, cancelFn
 }

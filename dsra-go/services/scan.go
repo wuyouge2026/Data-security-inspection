@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"dsra-go/engines/layera"
@@ -143,13 +144,14 @@ func (s *LayerBScanService) StartScan(userID int64, projectID int64, targets, sc
 	svc := s
 
 	err = s.orch.Submit(taskID, func(ctx context.Context, progress func(int, string)) error {
-		lastPct := -1
+		// AUD-P2：进度回调来自并发 worker，去重计数用原子操作（-race 干净）。
+		var lastPct atomic.Int32
+		lastPct.Store(-1)
 		res, derr := layerb.DiscoverDeep(ctx, hosts, ports, matcher, layerb.DefaultConcurrency,
 			layerb.DefaultDialTimeout, func(done, total int) {
-				pct := done * 100 / maxInt2(total, 1)
-				if pct != lastPct {
-					lastPct = pct
-					progress(pct, fmt.Sprintf("端口探测 %d/%d", done, total))
+				pct := int32(done * 100 / maxInt2(total, 1))
+				if old := lastPct.Swap(pct); old != pct {
+					progress(int(pct), fmt.Sprintf("端口探测 %d/%d", done, total))
 				}
 			}, probeLevel)
 		if derr != nil {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"dsra-go/repositories"
@@ -18,6 +19,7 @@ type SystemService struct {
 	audit      *AuditService
 	interviews *repositories.InterviewRepo
 	dbPath     string // 数据库文件路径（Bootstrap 注入；恢复编排由 App 层执行）
+	backupMu   sync.Mutex // AUD-P2-14：备份/恢复互斥（CheckpointWAL 与 ReadFile 交错会撕裂副本）
 }
 
 // SetDBPath 注入数据库文件路径（备份/恢复/清理目录推导依据）。
@@ -29,6 +31,8 @@ func (s *SystemService) SetDBPath(p string) {
 
 // BackupDatabase 备份数据库（WAL 检查点 + 文件复制；写审计）。
 func (s *SystemService) BackupDatabase(userID int64, backupPath, ip string) error {
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
 	if err := s.repo.CheckpointWAL(); err != nil {
 		return err
 	}
@@ -55,6 +59,8 @@ func (s *SystemService) ValidateBackup(path string) (*repositories.SQLiteValidat
 
 // AutoBackupCurrent 恢复前自动备份当前库（对齐 Python restore_database 语义）。
 func (s *SystemService) AutoBackupCurrent() (string, error) {
+	s.backupMu.Lock()
+	defer s.backupMu.Unlock()
 	// 修复 P3：时间戳精确到毫秒，同一秒内两次恢复不再互相覆盖自动备份
 	ts := time.Now().Format("20060102_150405.000")
 	backup := fmt.Sprintf("%s.backup.%s", s.dbPath, ts)

@@ -137,8 +137,19 @@ func (s *AssetScoreService) GetAssetRiskScores(userID, projectID int64, ip strin
 	}
 
 	// 3) 风险条目（description/affected_assets 含资产名 → 维度映射）
-	risks, _ := s.risks.ListRisks(projectID, "")
-	analysis, _ := s.analysis.ListAnalysis(projectID)
+	// AUD-P2：查询失败不再静默输出“全 0 分”评分——上抛并审计降级。
+	risks, err := s.risks.ListRisks(projectID, "")
+	if err != nil {
+		s.audit.Log(userID, "评分", "资产风险聚合",
+			fmt.Sprintf("项目 %d 风险清单读取失败：%v", projectID, err), "失败", ip)
+		return nil, fmt.Errorf("读取风险清单失败: %w", err)
+	}
+	analysis, err := s.analysis.ListAnalysis(projectID)
+	if err != nil {
+		s.audit.Log(userID, "评分", "资产风险聚合",
+			fmt.Sprintf("项目 %d 评定数据读取失败：%v", projectID, err), "失败", ip)
+		return nil, fmt.Errorf("读取评定数据失败: %w", err)
+	}
 	analysisByRisk := map[int64]*analysisRow{}
 	for _, a := range analysis {
 		analysisByRisk[a.RiskID] = &analysisRow{level: a.RiskLevel, hazard: a.HazardLevel, likelihood: a.Likelihood}
@@ -163,7 +174,11 @@ func (s *AssetScoreService) GetAssetRiskScores(userID, projectID int64, ip strin
 	// 4) 技术核查/暴露面 finding（TargetJSON 含资产名/主机 → 计数）
 	failCountByApp := map[string]int{}
 	exposureByApp := map[string]int{}
-	findings, _ := s.evidence.ListFindings(projectID, 0, "")
+	findings, ferr := s.evidence.ListFindings(projectID, 0, "")
+	if ferr != nil {
+		s.audit.Log(userID, "评分", "资产风险聚合",
+			fmt.Sprintf("项目 %d 发现清单读取失败：%v（暴露/核查维度降级为 0）", projectID, ferr), "降级", ip)
+	}
 	for _, f := range findings {
 		if f.Verdict != "fail" && f.Verdict != "partial" {
 			continue

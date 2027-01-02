@@ -80,11 +80,14 @@ func Migrate(db *sql.DB) error {
 			_ = tx.Rollback()
 			return fmt.Errorf("migration %s: exec: %w", m.name, err)
 		}
+		// AUD-P2-15：user_version 在同一事务内写入——Commit 后崩溃不再重放迁移
+		//（PRAGMA user_version 在 SQLite 中是事务性的）。
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", m.version)); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("migration %s: set user_version: %w", m.name, err)
+		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("migration %s: commit: %w", m.name, err)
-		}
-		if err := setUserVersion(db, m.version); err != nil {
-			return err
 		}
 		current = m.version
 	}
