@@ -39,6 +39,7 @@ type Project struct {
 	InvolvesCoreData     bool       `json:"involves_core_data"`
 	InvolvesPersonalInfo bool       `json:"involves_personal_info"`
 	DataExit             bool       `json:"data_exit"`
+	IsCII                bool       `json:"is_cii"` // 决策④：是否关键信息基础设施（审计链国家层专属触发）
 	CreatedBy            int64      `json:"created_by,omitempty"`
 	CreatedAt            *time.Time `json:"created_at,omitempty"`
 	UpdatedAt            *time.Time `json:"updated_at,omitempty"`

@@ -11,9 +11,9 @@ import (
 )
 
 func TestNationalLayerConditional(t *testing.T) {
-	newData := func(core bool) *ReportData {
+	newData := func(cii bool) *ReportData {
 		return &ReportData{
-			Project: &models.Project{Name: "测试项目", InvolvesCoreData: core},
+			Project: &models.Project{Name: "测试项目", IsCII: cii}, // 决策④：触发改为 IsCII
 			Risks: []*models.Risk{
 				{RiskDimension: "数据安全管理", RiskCategory: "1-1. 安全管理制度",
 					RiskDescription: "数据安全管理制度缺失或不完善，制度约束全面缺位，影响层面：对企业而言，安全事件易发多发。"},

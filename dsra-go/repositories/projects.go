@@ -26,7 +26,7 @@ const projectCols = `id, name, organization, organization_code, address, contact
 	CAST(assessment_start_date AS TEXT) AS assessment_start_date,
 	CAST(assessment_end_date AS TEXT) AS assessment_end_date,
 	assessment_scope, assessment_type, involves_important_data, involves_core_data,
-	involves_personal_info, data_exit, created_by, created_at, updated_at, status`
+	involves_personal_info, data_exit, is_cii, created_by, created_at, updated_at, status`
 
 func scanProject(row interface{ Scan(...any) error }) (*models.Project, error) {
 	p := &models.Project{}
@@ -35,12 +35,12 @@ func scanProject(row interface{ Scan(...any) error }) (*models.Project, error) {
 	var orgCode, addr, contact, phone, dso, pio, orgType, industry, region sql.NullString
 	var startDate, endDate, scope, atype, status sql.NullString
 	var foreign sql.NullBool
-	var imp, coreFlag, pii, dataExit, createdBy sql.NullInt64
+	var imp, coreFlag, pii, dataExit, isCII, createdBy sql.NullInt64
 	var createdAt, updatedAt sql.NullTime
 	if err := row.Scan(&p.ID, &p.Name, &p.Organization, &orgCode, &addr, &contact,
 		&phone, &dso, &pio, &orgType, &industry, &region, &foreign,
 		&startDate, &endDate, &scope, &atype,
-		&imp, &coreFlag, &pii, &dataExit, &createdBy, &createdAt, &updatedAt, &status); err != nil {
+		&imp, &coreFlag, &pii, &dataExit, &isCII, &createdBy, &createdAt, &updatedAt, &status); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrProjectNotFound
 		}
@@ -55,6 +55,7 @@ func scanProject(row interface{ Scan(...any) error }) (*models.Project, error) {
 	p.ForeignCapital = foreign.Valid && foreign.Bool
 	p.InvolvesImportantData = imp.Valid && imp.Int64 != 0
 	p.InvolvesCoreData = coreFlag.Valid && coreFlag.Int64 != 0
+	p.IsCII = isCII.Valid && isCII.Int64 != 0
 	p.InvolvesPersonalInfo = pii.Valid && pii.Int64 != 0
 	p.DataExit = dataExit.Valid && dataExit.Int64 != 0
 	if createdBy.Valid {
@@ -115,7 +116,8 @@ func (r *ProjectRepo) UpdateBasicInfo(p *models.Project) error {
 		operating_region = ?, foreign_capital = ?, assessment_start_date = ?,
 		assessment_end_date = ?, assessment_scope = ?, assessment_type = ?,
 		involves_important_data = ?, involves_core_data = ?,
-		involves_personal_info = ?, data_exit = ?, updated_at = CURRENT_TIMESTAMP
+		involves_personal_info = ?, data_exit = ?, is_cii = ?,
+		updated_at = CURRENT_TIMESTAMP
 		WHERE id = ?`,
 		p.Name, p.Organization, p.OrganizationCode, p.Address,
 		p.ContactPerson, p.ContactPhone, p.DataSecurityOfficer,
@@ -123,7 +125,7 @@ func (r *ProjectRepo) UpdateBasicInfo(p *models.Project) error {
 		p.OperatingRegion, p.ForeignCapital, p.AssessmentStartDate,
 		p.AssessmentEndDate, p.AssessmentScope, p.AssessmentType,
 		p.InvolvesImportantData, p.InvolvesCoreData,
-		p.InvolvesPersonalInfo, p.DataExit, p.ID)
+		p.InvolvesPersonalInfo, p.DataExit, p.IsCII, p.ID)
 	if err != nil {
 		return fmt.Errorf("update project basic info: %w", err)
 	}

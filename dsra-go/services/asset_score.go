@@ -37,7 +37,8 @@ type AssetRiskScore struct {
 // 技术核查：该资产相关 fail 发现数映射（min(100, fails*15)）；
 // 暴露面：该资产相关 layerb/webvuln 公网暴露发现数映射（min(100, n*10)）。
 func assetDimensionScores(sensitiveLevel string, riskLevelMax string, failCount int, exposureCount int) map[string]int {
-	sensMap := map[string]int{"核心数据": 100, "C4": 100, "重要数据": 70, "C3": 70, "一般数据": 30, "C2": 30}
+	// 决策③：C4 > C3 > C2 > C1（C1 最低），与 rankLevel 序一致。
+	sensMap := map[string]int{"核心数据": 100, "C4": 100, "重要数据": 70, "C3": 70, "一般数据": 30, "C2": 30, "C1": 10}
 	// AUD-P1-09：风险分析入库等级为英文（riskengine ClassifyScore：high/medium/low），
 	// 词表补英文键，消除“已分析风险恒 0 分、未分析反而得分”的方向颠倒。
 	riskMap := map[string]int{
@@ -239,8 +240,10 @@ func rank(level string) int { return rankLevel(level) }
 
 func rankLevel(level string) int {
 	// AUD-P1-09：并入英文等级键（low/medium/high 与中文低/中/高同位，保持单调）。
-	order := []string{"", "轻微", "low", "低", "中", "medium", "高", "high", "重大",
-		"一般数据", "重要数据", "核心数据", "C1", "C2", "C3", "C4"}
+	// 决策③（2027-01-02）：C4 > C3 > C2 > C1（C1 为最低数据级别），且 C1 不再
+	// 高于核心数据——修正台账含 C1 行时覆盖已识别核心数据的方向颠倒。
+	order := []string{"", "C1", "轻微", "low", "一般数据", "C2", "低", "中", "medium",
+		"重要数据", "C3", "高", "high", "核心数据", "C4", "重大"}
 	for i, l := range order {
 		if level == l {
 			return i

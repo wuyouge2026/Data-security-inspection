@@ -77,6 +77,9 @@ var monthNames = map[string]int{
 // maxDERLength 单个 DER 对象合理上限（AUD-P2-02：长度域溢出钳制）。
 const maxDERLength = 16 << 20 // 16MB
 
+// maxTLSParseBytes TLS/证书文件输入上限（AUD 决策⑧：与 baseline.go 口径一致）。
+const maxTLSParseBytes = 20 << 20 // 20MB
+
 // readTLV 读取单个 TLV：返回 (tag, content, nextOffset)；失败返回 error。
 func readTLV(data []byte, offset int) (byte, []byte, int, error) {
 	if offset+2 > len(data) {
@@ -754,6 +757,15 @@ func judgeHandshake(protocols, ciphers []string) []CheckFinding {
 // （对齐 Python run_check_tls；无法识别时返回 UNKNOWN-TLS 结果）。
 func RunCheckTLS(filePath string, now time.Time) *TechCheckResult {
 	result := &TechCheckResult{CheckType: "encryption_tls", FileName: filepath.Base(filePath)}
+
+	// AUD 决策⑧：接线时补输入限额（对齐 baseline.go maxParseBytes=20MB 口径）。
+	if st, serr := os.Stat(filePath); serr != nil {
+		result.FileError = fmt.Sprintf("文件不可读：%v", serr)
+		return result
+	} else if st.Size() > maxTLSParseBytes {
+		result.FileError = fmt.Sprintf("文件过大（%d MB，上限 %d MB）", st.Size()>>20, maxTLSParseBytes>>20)
+		return result
+	}
 
 	rawBytes, err := os.ReadFile(filePath)
 	if err != nil {

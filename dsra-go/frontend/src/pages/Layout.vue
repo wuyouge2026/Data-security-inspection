@@ -240,10 +240,10 @@ const pwdDialogOpen = computed(() => showPwd.value || store.forceChangePassword)
         </p>
         <label>原密码</label>
         <input v-model="pwdOld" type="password" />
-        <label>新密码（≥8 位，含大小写字母/数字/特殊字符）</label>
-        <input v-model="pwdNew" type="password" />
+        <label>新密码（≥8 位，含大小写字母/数字/特殊字符；不超过 72 字节）</label>
+        <input v-model="pwdNew" type="password" maxlength="72" />
         <label>确认新密码</label>
-        <input v-model="pwdNew2" type="password" />
+        <input v-model="pwdNew2" type="password" maxlength="72" />
         <p v-if="pwdMsg" class="msg">{{ pwdMsg }}</p>
         <div class="row">
           <button v-if="!store.forceChangePassword" class="ghost" @click="showPwd = false">取消</button>

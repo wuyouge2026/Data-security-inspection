@@ -100,6 +100,10 @@ func (a *AuthService) Login(username, password, ip string) (*models.User, error)
 
 // ValidatePasswordComplexity 口令复杂度：≥8 位且含大小写字母、数字、特殊字符。
 func ValidatePasswordComplexity(pw string) error {
+	// AUD 决策⑨：bcrypt 硬限制 72 字节，超长口令直接拒绝（含中文等宽字符按字节计）。
+	if len(pw) > 72 {
+		return fmt.Errorf("口令过长（不超过 72 字节）")
+	}
 	if len([]rune(pw)) < 8 {
 		return fmt.Errorf("口令长度不足 8 位")
 	}

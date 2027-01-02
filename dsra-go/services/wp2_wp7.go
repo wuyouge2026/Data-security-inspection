@@ -16,8 +16,10 @@ import (
 	"dsra-go/repositories"
 )
 
+// cryptoBuildEVI 归档打包（AUD 决策⑦：切 EVI2——GCM 认证加密 + Argon2id；
+// VerifyEVI 自动协商双格式，旧 EVI1 归档包仍可读取）。
 func cryptoBuildEVI(sources []crypto.EVISource, outPath, password string) (string, error) {
-	return crypto.BuildEVI(sources, outPath, password, map[string]any{"purpose": "reassessment-archive"})
+	return crypto.BuildEVI2(sources, outPath, password, map[string]any{"purpose": "reassessment-archive"})
 }
 
 func riskEngineAssess(hazard, likelihood int, thresholds func() (int, int)) (int, string) {

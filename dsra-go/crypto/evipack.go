@@ -21,19 +21,13 @@ package crypto
 import (
 	"archive/zip"
 	"bytes"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha1" // nolint: 与 Python PBKDF2 默认 PRF(HMAC-SHA1) 字节级兼容
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
-	"time"
 
 	"golang.org/x/crypto/pbkdf2"
 )
@@ -47,6 +41,18 @@ const (
 	eviKeyLen     = 32
 	eviSaltLen    = 16
 	eviIVLen      = 16
+)
+
+// EVIMagic2 是 DSRA-EVI2 取证包魔术头（AUD 决策⑦：GCM + Argon2id）。
+const EVIMagic2 = "DSRA-EVI2:"
+
+// EVI2 参数：Argon2id（time=1, memory=64MB, threads=4）+ AES-256-GCM 认证加密。
+// Python 侧互验工具仅支持 EVI1——EVI2 为 Go 侧新格式（读取自动协商双格式）。
+const (
+	evi2Argon2Time    = 1
+	evi2Argon2Memory  = 64 * 1024 // KiB
+	evi2Argon2Threads = 4
+	evi2NonceLen      = 12 // GCM 标准 nonce
 )
 
 // EVISource 取证包源文件（Src 读取路径；Arc 包内归档名，空 = 文件名）。
@@ -92,116 +98,6 @@ func eviChainHash(prev, arc, digest string) string {
 
 // BuildEVI 生成加密取证包（对齐 Python build_evi）。
 //
-//	password 非空；meta 为附加元信息（项目/任务/授权凭证等）。
-//	返回输出文件绝对路径。
-func BuildEVI(sources []EVISource, outPath, password string, meta map[string]any) (string, error) {
-	if password == "" {
-		return "", errors.New("取证包口令不能为空")
-	}
-	if len(sources) == 0 {
-		return "", errors.New("没有可打包的文件")
-	}
-
-	manifest := eviManifest{
-		Format:    "dsra-evi",
-		Version:   "1.0",
-		CreatedAt: time.Now().Format("2006-01-02 15:04:05"),
-		Meta:      meta,
-		Entries:   []eviEntry{},
-	}
-	prev := "0000000000000000000000000000000000000000000000000000000000000000" // "0"*64
-	type namedFile struct {
-		arc  string
-		data []byte
-	}
-	var files []namedFile
-	for _, src := range sources {
-		arc := src.Arc
-		if arc == "" {
-			arc = filepath.Base(src.Src)
-		}
-		data, err := os.ReadFile(src.Src)
-		if err != nil {
-			return "", fmt.Errorf("读取 %s: %w", src.Src, err)
-		}
-		digest := sha256Hex(data)
-		chain := eviChainHash(prev, arc, digest)
-		manifest.Entries = append(manifest.Entries, eviEntry{
-			Path: arc, Size: len(data), SHA256: digest,
-			PrevHash: prev, Hash: chain,
-		})
-		prev = chain
-		files = append(files, namedFile{arc: arc, data: data})
-	}
-	manifest.RootHash = prev
-
-	// 内层 ZIP（deflate，与 Python zipfile.ZIP_DEFLATED 互读）
-	zipBuf := &bytes.Buffer{}
-	zw := zip.NewWriter(zipBuf)
-	writeZipEntry := func(name string, data []byte) error {
-		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate})
-		if err != nil {
-			return err
-		}
-		_, err = w.Write(data)
-		return err
-	}
-	manifestJSON, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		return "", err
-	}
-	if err := writeZipEntry("manifest.json", manifestJSON); err != nil {
-		return "", err
-	}
-	for _, f := range files {
-		if err := writeZipEntry(f.arc, f.data); err != nil {
-			return "", err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return "", err
-	}
-	raw := zipBuf.Bytes()
-
-	// AES-256-CBC 加密：MAGIC + salt(16) + iv(16) + ciphertext
-	salt := make([]byte, eviSaltLen)
-	if _, err := rand.Read(salt); err != nil {
-		return "", err
-	}
-	key := eviDerive(password, salt)
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return "", err
-	}
-	padded := pkcs7Pad(raw, aes.BlockSize)
-	iv := make([]byte, eviIVLen)
-	if _, err := rand.Read(iv); err != nil {
-		return "", err
-	}
-	payload := make([]byte, 0, len(EVIMagic)+eviSaltLen+eviIVLen+len(padded))
-	payload = append(payload, []byte(EVIMagic)...)
-	payload = append(payload, salt...)
-	payload = append(payload, iv...)
-	mode := cipher.NewCBCEncrypter(block, iv)
-	ct := make([]byte, len(padded))
-	mode.CryptBlocks(ct, padded)
-	payload = append(payload, ct...)
-
-	if dir := filepath.Dir(outPath); dir != "." && dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return "", err
-		}
-	}
-	if err := os.WriteFile(outPath, payload, 0o600); err != nil {
-		return "", err
-	}
-	abs, err := filepath.Abs(outPath)
-	if err != nil {
-		return outPath, nil
-	}
-	return abs, nil
-}
-
 // EVIVerifyResult 取证包校验结果（结构对齐 Python verify_evi 返回值）。
 type EVIVerifyResult struct {
 	OK       bool             `json:"ok"`
@@ -216,7 +112,8 @@ type EVIVerifiedFile struct {
 	Size int    `json:"size"`
 }
 
-// VerifyEVI 解密并校验取证包：文件哈希 + 链式 hash + root_hash。
+// VerifyEVI 解密并校验取证包：按魔术头分派 EVI2（GCM+Argon2id）/ EVI1（兼容读取）。
+// 校验内容相同：文件哈希 + 链式 hash + root_hash。
 func VerifyEVI(path, password string) EVIVerifyResult {
 	result := EVIVerifyResult{OK: false, Errors: []string{}, Files: []EVIVerifiedFile{}}
 	fail := func(msg string) EVIVerifyResult {
@@ -229,26 +126,17 @@ func VerifyEVI(path, password string) EVIVerifyResult {
 	if err != nil {
 		return fail(fmt.Sprintf("读取失败: %v", err))
 	}
-	if !bytes.HasPrefix(payload, []byte(EVIMagic)) {
-		return fail("不是 DSRA-EVI1 取证包")
+	var raw []byte
+	switch {
+	case bytes.HasPrefix(payload, []byte(EVIMagic2)):
+		raw, err = decryptEVI2(payload, password)
+	case bytes.HasPrefix(payload, []byte(EVIMagic)):
+		raw, err = decryptEVI1(payload, password)
+	default:
+		return fail("不是 DSRA-EVI 取证包")
 	}
-	body := payload[len(EVIMagic):]
-	if len(body) < eviSaltLen+eviIVLen+aes.BlockSize {
-		return fail("文件长度不足（截断或损坏）")
-	}
-	salt, iv, ct := body[:eviSaltLen], body[eviSaltLen:eviSaltLen+eviIVLen], body[eviSaltLen+eviIVLen:]
-	if len(ct)%aes.BlockSize != 0 {
-		return fail("密文长度不是块对齐（损坏）")
-	}
-	block, err := aes.NewCipher(eviDerive(password, salt))
 	if err != nil {
-		return fail(fmt.Sprintf("解密失败: %v", err))
-	}
-	pt := make([]byte, len(ct))
-	cipher.NewCBCDecrypter(block, iv).CryptBlocks(pt, ct)
-	raw, err := pkcs7Unpad(pt, aes.BlockSize)
-	if err != nil {
-		return fail(fmt.Sprintf("解密失败（口令错误或数据损坏）: %v", err))
+		return fail(err.Error())
 	}
 
 	zr, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))

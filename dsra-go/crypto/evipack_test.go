@@ -6,6 +6,7 @@ package crypto
 // 黄金样例 evi_golden.evi，本测试解密校验逐字节兼容（格式/链式哈希/口令派生）。
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,6 +64,54 @@ func TestEVIRoundTrip(t *testing.T) {
 	// 错误口令 → 解密失败
 	if res3 := VerifyEVI(out, "wrong-password"); res3.OK {
 		t.Error("wrong password should fail")
+	}
+}
+
+// AUD 决策⑦：EVI2 roundtrip + 篡改检出 + EVI1 旧包兼容读取。
+func TestEVI2RoundTripAndTamper(t *testing.T) {
+	dir := t.TempDir()
+	s1 := filepath.Join(dir, "a.txt")
+	s2 := filepath.Join(dir, "b.json")
+	os.WriteFile(s1, []byte("证据材料一"), 0o600)
+	os.WriteFile(s2, []byte(`{"k":"v"}`), 0o600)
+	out := filepath.Join(dir, "evidence.evi")
+	if _, err := BuildEVI2([]EVISource{{Src: s1}, {Src: s2, Arc: "b.json"}}, out, "Str0ng#Pass!", map[string]any{"p": 1}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(out)
+	if !bytes.HasPrefix(raw, []byte(EVIMagic2)) {
+		t.Fatal("EVI2 magic missing")
+	}
+	res := VerifyEVI(out, "Str0ng#Pass!")
+	if !res.OK || len(res.Files) != 2 {
+		t.Fatalf("EVI2 verify = %+v", res)
+	}
+	// 篡改：密文区域单字节翻转（GCM 认证标签应检出）
+	tampered := append([]byte{}, raw...)
+	tampered[len(tampered)-5] ^= 0xFF
+	tpath := filepath.Join(dir, "tampered.evi")
+	os.WriteFile(tpath, tampered, 0o600)
+	if res := VerifyEVI(tpath, "Str0ng#Pass!"); res.OK {
+		t.Fatal("篡改后的 EVI2 包不应通过校验")
+	}
+	// 错误口令
+	if res := VerifyEVI(out, "wrong-pass"); res.OK {
+		t.Fatal("错误口令不应通过")
+	}
+}
+
+// TestEVI1LegacyStillReadable EVI1 归档包在新读取链路兼容。
+func TestEVI1LegacyStillReadable(t *testing.T) {
+	dir := t.TempDir()
+	s1 := filepath.Join(dir, "legacy.txt")
+	os.WriteFile(s1, []byte("历史归档"), 0o600)
+	out := filepath.Join(dir, "legacy.evi")
+	if _, err := BuildEVI([]EVISource{{Src: s1}}, out, "Legacy#Pass1", nil); err != nil {
+		t.Fatal(err)
+	}
+	res := VerifyEVI(out, "Legacy#Pass1")
+	if !res.OK || len(res.Files) != 1 {
+		t.Fatalf("EVI1 verify = %+v", res)
 	}
 }
 

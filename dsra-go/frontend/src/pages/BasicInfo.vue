@@ -62,6 +62,7 @@ const basic = ref({
   assessment_scope: "", assessment_type: "自评估",
   involves_important_data: false, involves_core_data: false,
   involves_personal_info: false, data_exit: false,
+  is_cii: false,
 });
 
 const ORG_TYPES = ["国有企业", "民营企业", "外资企业", "合资企业", "事业单位", "政府机关", "其他"];
@@ -177,7 +178,8 @@ if (store.projectId) { refreshMembers(); }
       <textarea v-model="basic.assessment_scope" rows="2" placeholder="覆盖的数据类型/业务系统/处理活动等"></textarea>
       <div class="row" style="flex-wrap:wrap;gap:16px">
         <label class="chk"><input type="checkbox" v-model="basic.involves_important_data" /> 涉及重要数据</label>
-        <label class="chk"><input type="checkbox" v-model="basic.involves_core_data" /> 涉及核心数据</label>
+                        <label class="chk"><input type="checkbox" v-model="basic.involves_core_data" /> 涉及核心数据</label>
+                        <label class="chk"><input type="checkbox" v-model="basic.is_cii" /> 关键信息基础设施</label>
         <label class="chk"><input type="checkbox" v-model="basic.involves_personal_info" /> 涉及个人信息</label>
         <label class="chk"><input type="checkbox" v-model="basic.data_exit" /> 存在数据出境</label>
       </div>

@@ -18,7 +18,9 @@ import (
 	"strings"
 	"time"
 
+	"dsra-go/engines"
 	"dsra-go/engines/depth"
+	"dsra-go/engines/layera"
 	"dsra-go/repositories"
 )
 
@@ -100,6 +102,9 @@ func (s *DepthService) Run(userID, projectID int64, engineID, filePath, ip strin
 		result, err = s.runAPIInventory(filePath)
 	case "pcap_analyze":
 		result, err = s.runPcap(filePath)
+	case "tls_cert_scan":
+		// AUD 决策⑧：接线证书/TLS 引擎（先修：输入限额 + TLV 溢出钳制已落位）。
+		result, err = s.runTLSCert(filePath)
 	default:
 		return 0, 0, fmt.Errorf("未知深度引擎：%s", engineID)
 	}
@@ -129,6 +134,44 @@ func (s *DepthService) Run(userID, projectID int64, engineID, filePath, ip strin
 			projectID, filepath.Base(filePath), result.summary, len(result.findings)),
 		"成功", ip)
 	return importID, len(result.findings), nil
+}
+
+// runTLSCert 证书/TLS 引擎接入深度工具链（AUD 决策⑧）：
+// RunCheckTLS 结果映射为草稿 findings（自动判定仅为草稿，须复核——INV-2）。
+func (s *DepthService) runTLSCert(path string) (*depthRunResult, error) {
+	// AUD 决策⑧：与其他深度引擎一致，入口先限流（20MB 与 layera 口径一致）。
+	if err := errIfFileTooLarge(path, 20<<20, "TLS/证书文件"); err != nil {
+		return nil, err
+	}
+	res := layera.RunCheckTLS(path, time.Now())
+	if res.FileError != "" {
+		return nil, fmt.Errorf("TLS/证书核查失败：%s", res.FileError)
+	}
+	summary := "TLS/证书核查完成"
+	findings := make([]repositories.FindingRow, 0, len(res.Findings))
+	for _, f := range res.Findings {
+		verdict := f.Verdict
+		switch verdict {
+		case engines.VerdictPass:
+			verdict = "pass"
+		case engines.VerdictPartial:
+			verdict = "partial"
+		case engines.VerdictFail:
+			verdict = "fail"
+		default:
+			verdict = "error"
+		}
+		findings = append(findings, repositories.FindingRow{
+			RuleID: f.RuleID, Category: "encryption_tls", ItemCode: f.ItemCode,
+			Verdict: verdict, SummaryText: f.RuleName + "：" + f.Detail,
+			DetailText: f.Advice,
+			TargetJSON: fmt.Sprintf(`{"file":%q}`, res.FileName),
+		})
+	}
+	if res.FileError != "" {
+		summary += "（文件错误：" + res.FileError + "）"
+	}
+	return &depthRunResult{summary: summary, findings: findings, payload: res}, nil
 }
 
 // loadThreatEvents 事件流文件加载（JSON 数组 / JSONL / CSV）。
